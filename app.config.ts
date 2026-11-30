@@ -1,7 +1,7 @@
 import 'ts-node/register'
 
 import { ExpoConfig } from 'expo/config'
-import { version, versionCode, buildNumber } from './package.json'
+import { version, versionCode, buildNumber, iosVersion } from './package.json'
 
 const intentFilters = [
   {
@@ -23,15 +23,18 @@ module.exports = ({ config }: { config: ExpoConfig }) => {
     icon: './assets/images/icon.png',
     scheme: 'ytpremium',
     userInterfaceStyle: 'automatic',
-    newArchEnabled: true,
     ios: {
       supportsTablet: true,
       bundleIdentifier: 'ec.ytpremium.app',
+      // Pinned so new builds stay on the same TestFlight version; review may still be required.
+      version: iosVersion,
       buildNumber,
       infoPlist: {
         // The player keeps going with the screen off and on the lock screen.
         UIBackgroundModes: ['audio'],
         NSMicrophoneUsageDescription: 'Voice search on YouTube uses the microphone.',
+        // Only standard HTTPS, so builds skip the export compliance prompt.
+        ITSAppUsesNonExemptEncryption: false,
       },
     },
     android: {
@@ -43,6 +46,8 @@ module.exports = ({ config }: { config: ExpoConfig }) => {
         backgroundColor: '#d91e2e',
       },
       predictiveBackGestureEnabled: false,
+      // YTPremium: sin copia de seguridad automática; al reinstalar no vuelven datos viejos.
+      allowBackup: false,
       package: 'ec.ytpremium.app',
       intentFilters,
     },

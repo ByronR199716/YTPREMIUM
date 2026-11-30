@@ -1,5 +1,6 @@
-import { ActivityIndicator, Platform, Pressable, Switch, TextInput, View, useColorScheme } from 'react-native'
-import { useState } from 'react'
+import { ActivityIndicator, Platform, Pressable, Switch, TextInput, View, useColorScheme, type TextInputProps } from 'react-native'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { debounce } from 'es-toolkit'
 import { useLocales } from 'expo-localization'
 import { clsx, isAndroid, isIos, isWeb, nIf } from '@/lib/utils'
 import { isDynamicColorAvailable } from '@/lib/dynamic-palette'
@@ -39,6 +40,8 @@ import {
 import { userStyles$ } from '@/states/user-styles'
 import { useTwColor } from '@/lib/theme'
 import { setFeedNotificationsEnabled } from '@/lib/feed-notifications'
+import { feederLoop } from '@/lib/feeder'
+import { ToolbarButtonOrderList } from './ToolbarButtonOrderList'
 
 const themes = [null, 'dark', 'light'] as const
 const headerPositions = ['top', 'bottom'] as const
@@ -132,6 +135,7 @@ const distractionFreeStyleRows: { id: BuiltinUserStyleId; icon: MaterialIconsIco
   { id: 'hide-mix-playlist', icon: 'playlist-play' },
   { id: 'hide-community-posts', icon: 'forum' },
   { id: 'hide-ask-button', icon: 'auto-awesome' },
+  { id: 'hide-comments', icon: 'comments-disabled' },
 ]
 
 const distractionFreeStyleDefinitions = distractionFreeStyleRows.map((row) => ({
@@ -241,6 +245,91 @@ export const SettingsActionRow: React.FC<{
   )
 }
 
+const SettingsDiscordSection = () => {
+  const enabled = useValue(settings$.discordPresence)
+  const [loggedIn, setLoggedIn] = useState(false)
+  const [busy, setBusy] = useState(false)
+  // State lags a render behind, which is long enough for a second tap.
+  const loggingIn = useRef(false)
+
+  useEffect(() => {
+    void Promise.resolve(mainClient.getDiscordStatus())
+      .then((status) => setLoggedIn(Boolean(status?.loggedIn)))
+      .catch((error) => console.error('getDiscordStatus failed', error))
+  }, [])
+
+  const login = async () => {
+    if (loggingIn.current) {
+      return false
+    }
+    loggingIn.current = true
+    setBusy(true)
+    try {
+      const status = await mainClient.discordLogin()
+      setLoggedIn(Boolean(status?.loggedIn))
+      return Boolean(status?.loggedIn)
+    } catch (error) {
+      console.error('discordLogin failed', error)
+      return false
+    } finally {
+      loggingIn.current = false
+      setBusy(false)
+    }
+  }
+
+  const onToggle = async () => {
+    if (loggingIn.current) {
+      return
+    }
+    if (enabled) {
+      settings$.discordPresence.set(false)
+    } else if (loggedIn || (await login())) {
+      settings$.discordPresence.set(true)
+    }
+  }
+
+  const onAccountPress = async () => {
+    if (loggingIn.current) {
+      return
+    }
+    if (!loggedIn) {
+      await login()
+      return
+    }
+    settings$.discordPresence.set(false)
+    await mainClient.discordLogout()
+    setLoggedIn(false)
+  }
+
+  // The token can be revoked from Discord's side, which leaves the switch on
+  // with nothing behind it; the row below is the way back in.
+  const showAccountRow = loggedIn || enabled
+  return (
+    <SettingsSection label={t('settings.discord.label')}>
+      <View className={surfaceCls}>
+        <SettingsToggleRow
+          label={t('settings.discord.enabled')}
+          description={t('settings.discord.hint')}
+          icon="headset"
+          value={enabled}
+          onPress={onToggle}
+          isLast={!showAccountRow}
+        />
+        {nIf(
+          showAccountRow,
+          <SettingsActionRow
+            label={loggedIn ? t('settings.discord.logout') : t('settings.discord.login')}
+            icon={loggedIn ? 'logout' : 'login'}
+            onPress={onAccountPress}
+            loading={busy}
+            isLast
+          />,
+        )}
+      </View>
+    </SettingsSection>
+  )
+}
+
 const clickbaitOptions = ['default', 'hq1', 'hq2', 'hq3'] as const
 
 const clickbaitLabel = (value: (typeof clickbaitOptions)[number]) => {
@@ -248,11 +337,33 @@ const clickbaitLabel = (value: (typeof clickbaitOptions)[number]) => {
   return t('settings.clickbaitThumbnail.optionFrame', { n: Number(value.slice(2)) })
 }
 
+type ProxyField = 'proxyHost' | 'proxyPort' | 'proxyUsername' | 'proxyPassword'
+
+// Batch keystrokes so editing cannot tear down a playing video's connection
+// after every character. Flush pending edits on blur or modal dismissal.
+const ProxyTextInput = ({ field, ...props }: TextInputProps & { field: ProxyField }) => {
+  const saved = useValue(settings$[field])
+  const [draft, setDraft] = useState(saved)
+  const commit = useMemo(() => debounce((text: string) => settings$[field].set(text), 500), [field])
+  useEffect(() => setDraft(saved), [saved])
+  useEffect(() => () => commit.flush(), [commit])
+  return (
+    <TextInput
+      {...props}
+      value={draft}
+      onChangeText={(text) => { setDraft(text); commit(text) }}
+      onBlur={() => commit.flush()}
+      onEndEditing={({ nativeEvent }) => { commit(nativeEvent.text); commit.flush() }}
+    />
+  )
+}
+
 // NouTube's own behavior. Anything that changes the YouTube page itself belongs on the YouTube
 // side of the settings index instead (see SettingsYouTubeContent).
 export const SettingsPreferencesContent = () => {
   const tw = useTwColor()
   const settings = useValue(settings$)
+  const supportsProxy = !isIos || Number.parseInt(String(Platform.Version), 10) >= 17
 
   return (
     <View className="pb-4">
@@ -287,6 +398,17 @@ export const SettingsPreferencesContent = () => {
               icon="swap-horiz"
               value={settings.replaceWatchNavigation}
               onPress={() => settings$.replaceWatchNavigation.set(!settings.replaceWatchNavigation)}
+              isLast={!isAndroid}
+            />,
+          )}
+          {nIf(
+            isAndroid,
+            <SettingsToggleRow
+              label={t('settings.forceLandscape')}
+              description={t('settings.forceLandscapeDescription')}
+              icon="screen-lock-landscape"
+              value={settings.forceLandscape}
+              onPress={() => settings$.forceLandscape.set(!settings.forceLandscape)}
               isLast
             />,
           )}
@@ -298,9 +420,12 @@ export const SettingsPreferencesContent = () => {
           <View className={surfaceCls}>
             <SettingsToggleRow
               label={t('settings.proxy.enabled')}
+              description={supportsProxy ? undefined : t('settings.proxy.iosRequires17')}
               icon="settings-ethernet"
               value={settings.proxyEnabled}
-              onPress={() => settings$.proxyEnabled.set(!settings.proxyEnabled)}
+              onPress={() => {
+                settings$.proxyEnabled.set(!settings.proxyEnabled)
+              }}
               isLast={!settings.proxyEnabled}
             />
             {nIf(
@@ -312,15 +437,20 @@ export const SettingsPreferencesContent = () => {
                     options={['HTTP', 'SOCKS']}
                     selectedIndex={settings.proxyType === 'socks' ? 1 : 0}
                     size={1}
-                    onChange={(index) => settings$.proxyType.set(index === 1 ? 'socks' : 'http')}
+                    onChange={(index) => {
+                      if (index === 1 && !supportsProxy) {
+                        showToast(t('settings.proxy.iosRequires17'))
+                        return
+                      }
+                      settings$.proxyType.set(index === 1 ? 'socks' : 'http')
+                    }}
                   />
                 </View>
                 <View className="flex-row items-center justify-between gap-3 border-b border-zinc-300 px-4 py-4 dark:border-zinc-800">
                   <NouText className="w-24 font-medium">{t('settings.proxy.host')}</NouText>
-                  <TextInput
+                  <ProxyTextInput
                     className="flex-1 rounded-lg border border-zinc-300 bg-zinc-100 px-3 py-2 text-right text-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-white"
-                    value={settings.proxyHost}
-                    onChangeText={(text) => settings$.proxyHost.set(text)}
+                    field="proxyHost"
                     placeholder={t('settings.proxy.hostPlaceholder')}
                     placeholderTextColor={tw('zinc-500')}
                     autoCapitalize="none"
@@ -329,21 +459,45 @@ export const SettingsPreferencesContent = () => {
                 </View>
                 <View className="flex-row items-center justify-between gap-3 px-4 py-4">
                   <NouText className="w-24 font-medium">{t('settings.proxy.port')}</NouText>
-                  <TextInput
+                  <ProxyTextInput
                     className="w-32 rounded-lg border border-zinc-300 bg-zinc-100 px-3 py-2 text-right text-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-white"
-                    value={settings.proxyPort}
-                    onChangeText={(text) => settings$.proxyPort.set(text)}
+                    field="proxyPort"
                     placeholder={t('settings.proxy.portPlaceholder')}
                     placeholderTextColor={tw('zinc-500')}
                     keyboardType="numeric"
                     returnKeyType="done"
                   />
                 </View>
+                {nIf(
+                  supportsProxy,
+                  (['proxyUsername', 'proxyPassword'] as const).map((key) => (
+                    <View key={key} className="flex-row items-center justify-between gap-3 border-t border-zinc-300 px-4 py-4 dark:border-zinc-800">
+                      <NouText className="w-24 font-medium">
+                        {t(key === 'proxyUsername' ? 'settings.proxy.username' : 'settings.proxy.password')}
+                      </NouText>
+                      <ProxyTextInput
+                        className="flex-1 rounded-lg border border-zinc-300 bg-zinc-100 px-3 py-2 text-right text-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-white"
+                        accessibilityLabel={t(key === 'proxyUsername' ? 'settings.proxy.username' : 'settings.proxy.password')}
+                        field={key}
+                        secureTextEntry={key === 'proxyPassword'}
+                        autoCapitalize="none"
+                        autoCorrect={false}
+                      />
+                    </View>
+                  )),
+                )}
+                {nIf(
+                  supportsProxy,
+                  <NouText className="px-4 pb-4 text-sm text-zinc-500">
+                    {t(isIos ? 'settings.proxy.credentialsHintIos' : 'settings.proxy.credentialsHint')}
+                  </NouText>,
+                )}
               </>,
             )}
           </View>
         </SettingsSection>
       </View>
+
     </View>
   )
 }
@@ -356,7 +510,7 @@ export const SettingsYouTubeContent = () => {
   const colorScheme = useColorScheme()
   const isDark = colorScheme !== 'light'
   const locales = useLocales()
-  const systemLanguage = resolveI18nLanguageFromExpoLocale(locales[0]) || 'en'
+  const systemLanguage = resolveI18nLanguageFromExpoLocale(locales[0]) || 'es'
   const effectiveLanguage = settings.language || systemLanguage
   const translationLanguages = getTranslationSupportedLanguages()
   const appTranslationLanguage = findSupportedTranslationLanguage(effectiveLanguage, translationLanguages)
@@ -626,7 +780,7 @@ export const SettingsAppearanceContent = () => {
   const colorScheme = useColorScheme()
   const isDark = colorScheme !== 'light'
   const locales = useLocales()
-  const systemLanguage = resolveI18nLanguageFromExpoLocale(locales[0]) || 'en'
+  const systemLanguage = resolveI18nLanguageFromExpoLocale(locales[0]) || 'es'
   const effectiveLanguage = settings.language || systemLanguage
   const isSystemLanguageSelected = settings.language == null
   const toLanguageLabel = (code: string) =>
@@ -693,37 +847,64 @@ export const SettingsAppearanceContent = () => {
 
       <View className={!isWeb ? 'mt-8' : undefined}>
         <SettingsSection label={t('settings.toolbarButtons')}>
+          {nIf(
+            isAndroid,
+            <View className={clsx(surfaceCls, 'mb-3')}>
+              <ToolbarButtonOrderList />
+            </View>,
+          )}
           <View className={surfaceCls}>
-            <SettingsToggleRow
-              label={t('settings.showLibraryButtonInHeader')}
-              icon="video-library"
-              value={settings.showLibraryButtonInHeader}
-              onPress={() => settings$.showLibraryButtonInHeader.set(!settings.showLibraryButtonInHeader)}
-            />
+            {nIf(
+              !isAndroid,
+              <SettingsToggleRow
+                label={t('settings.showLibraryButtonInHeader')}
+                icon="video-library"
+                value={settings.showLibraryButtonInHeader}
+                onPress={() => settings$.showLibraryButtonInHeader.set(!settings.showLibraryButtonInHeader)}
+              />,
+            )}
             <SettingsToggleRow
               label={t('settings.showStarButtonInHeader')}
               icon="star-outline"
               value={settings.showStarButtonInHeader}
               onPress={() => settings$.showStarButtonInHeader.set(!settings.showStarButtonInHeader)}
             />
-            <SettingsToggleRow
-              label={t('settings.showHomeButtonInHeader')}
-              icon="home"
-              value={settings.showHomeButtonInHeader}
-              onPress={() => settings$.showHomeButtonInHeader.set(!settings.showHomeButtonInHeader)}
-            />
-            <SettingsToggleRow
-              label={t('settings.channelsFeed')}
-              icon="rss-feed"
-              value={settings.feedsEnabled}
-              onPress={() => settings$.feedsEnabled.set(!settings.feedsEnabled)}
-            />
+            {nIf(
+              !isAndroid,
+              <>
+                <SettingsToggleRow
+                  label={t('settings.showHomeButtonInHeader')}
+                  icon="home"
+                  value={settings.showHomeButtonInHeader}
+                  onPress={() => settings$.showHomeButtonInHeader.set(!settings.showHomeButtonInHeader)}
+                />
+                <SettingsToggleRow
+                  label={t('settings.channelsFeed')}
+                  icon="rss-feed"
+                  value={settings.feedsEnabled}
+                  onPress={() => settings$.feedsEnabled.set(!settings.feedsEnabled)}
+                />
+              </>,
+            )}
+            {nIf(
+              settings.feedsEnabled,
+              <SettingsToggleRow
+                label={t('settings.feedPosts')}
+                description={t('settings.feedPostsDescription')}
+                icon="forum"
+                value={settings.feedPosts}
+                onPress={() => {
+                  settings$.feedPosts.set(!settings.feedPosts)
+                  if (!settings.feedPosts) void feederLoop()
+                }}
+              />,
+            )}
             {nIf(
               !isWeb && settings.feedsEnabled,
               <FeedNotificationsToggle />,
             )}
             {nIf(
-              !isWeb,
+              isIos,
               <>
                 <SettingsToggleRow
                   label={t('settings.showBackButtonInHeader')}
@@ -739,18 +920,23 @@ export const SettingsAppearanceContent = () => {
                 />
               </>,
             )}
-            <SettingsToggleRow
-              label={t('settings.showReloadButtonInHeader')}
-              icon="refresh"
-              value={settings.showReloadButtonInHeader}
-              onPress={() => settings$.showReloadButtonInHeader.set(!settings.showReloadButtonInHeader)}
-            />
-            <SettingsToggleRow
-              label={t('settings.showHistoryButtonInHeader')}
-              icon="history"
-              value={settings.showHistoryButtonInHeader}
-              onPress={() => settings$.showHistoryButtonInHeader.set(!settings.showHistoryButtonInHeader)}
-            />
+            {nIf(
+              !isAndroid,
+              <>
+                <SettingsToggleRow
+                  label={t('settings.showReloadButtonInHeader')}
+                  icon="refresh"
+                  value={settings.showReloadButtonInHeader}
+                  onPress={() => settings$.showReloadButtonInHeader.set(!settings.showReloadButtonInHeader)}
+                />
+                <SettingsToggleRow
+                  label={t('settings.showHistoryButtonInHeader')}
+                  icon="history"
+                  value={settings.showHistoryButtonInHeader}
+                  onPress={() => settings$.showHistoryButtonInHeader.set(!settings.showHistoryButtonInHeader)}
+                />
+              </>,
+            )}
             <SettingsToggleRow
               label="Show playback speed control"
               icon="speed"
@@ -941,17 +1127,6 @@ export const SettingsToolsContent = () => {
     })
   }
 
-  const signOutAndSwitch = () => {
-    showConfirm(t('settings.signOut.confirmTitle'), t('settings.signOut.confirmBody'), async () => {
-      try {
-        await mainClient.signOutAll()
-        showToast(t('settings.signOut.done'))
-      } catch (e) {
-        console.error('signOutAll failed', e)
-      }
-    })
-  }
-
   const handleUpdateYtDlp = async () => {
     setUpdatingYtDlp(true)
     try {
@@ -966,59 +1141,68 @@ export const SettingsToolsContent = () => {
   }
 
   return (
-    <SettingsSection label={t('settings.tools')}>
-      <View className={surfaceCls}>
-        {sleepTimerSupported ? (
+    <View>
+      <SettingsSection label={t('settings.tools')}>
+        <View className={surfaceCls}>
+          {nIf(
+            isWeb,
+            <SettingsActionRow
+              label={t('shortcuts.title')}
+              icon="keyboard"
+              onPress={() => ui$.shortcutsModalOpen.set(true)}
+            />,
+          )}
+          {sleepTimerSupported ? (
+            <SettingsActionRow
+              label={t('sleepTimer.label')}
+              description={
+                active ? t('sleepTimer.endsIn', { value: formatSleepTimerRemaining(remainingMs) }) : t('sleepTimer.off')
+              }
+              icon="bedtime"
+              onPress={() => ui$.sleepTimerModalOpen.set(true)}
+            />
+          ) : null}
           <SettingsActionRow
-            label={t('sleepTimer.label')}
-            description={
-              active ? t('sleepTimer.endsIn', { value: formatSleepTimerRemaining(remainingMs) }) : t('sleepTimer.off')
-            }
-            icon="bedtime"
-            onPress={() => ui$.sleepTimerModalOpen.set(true)}
+            label={t('settings.webview.clearLabel')}
+            description="Cookies y datos de navegación"
+            icon="delete-sweep"
+            onPress={clearWebviewData}
           />
-        ) : null}
-        {nIf(
-          isWeb,
           <SettingsActionRow
-            label={t('settings.signOut.label')}
-            description={t('settings.signOut.hint')}
-            icon="logout"
-            onPress={signOutAndSwitch}
-          />,
-        )}
-        <SettingsActionRow
-          label={t('settings.webview.clearLabel')}
-          description="Cookies and browsing state"
-          icon="delete-sweep"
-          onPress={clearWebviewData}
-        />
-        <SettingsActionRow
-          label={t('settings.injectCookie')}
-          description={t('settings.injectCookieHint')}
-          icon="vpn-key"
-          onPress={() => ui$.cookieModalOpen.set(true)}
-        />
-        <SettingsActionRow
-          label={t('settings.userAgent.title')}
-          description={t('settings.userAgent.default')}
-          icon="devices"
-          onPress={() => ui$.userAgentModalOpen.set(true)}
-          isLast={isIos}
-        />
-        {nIf(
-          !isIos,
+            label={t('settings.injectCookie')}
+            description={t('settings.injectCookieHint')}
+            icon="vpn-key"
+            onPress={() => ui$.cookieModalOpen.set(true)}
+          />
           <SettingsActionRow
-            label={t('buttons.updateYtDlp')}
-            description="Download the latest version from GitHub"
-            icon="download-for-offline"
-            onPress={handleUpdateYtDlp}
-            loading={updatingYtDlp}
-            isLast
-          />,
-        )}
-      </View>
-    </SettingsSection>
+            label={t('settings.userAgent.title')}
+            description={t('settings.userAgent.default')}
+            icon="devices"
+            onPress={() => ui$.userAgentModalOpen.set(true)}
+            isLast={isIos}
+          />
+          {nIf(
+            !isIos,
+            <SettingsActionRow
+              label={t('buttons.updateYtDlp')}
+              description="Descargar la última versión"
+              icon="download-for-offline"
+              onPress={handleUpdateYtDlp}
+              loading={updatingYtDlp}
+              isLast
+              />,
+          )}
+        </View>
+      </SettingsSection>
+
+      {/* YTPremium: sección de Discord oculta. */}
+      {nIf(
+        false,
+        <View className="mt-8">
+          <SettingsDiscordSection />
+        </View>,
+      )}
+    </View>
   )
 }
 
@@ -1056,7 +1240,7 @@ export const SettingsTransferContent: React.FC<{
   }
 
   const onClickExportList = async () => {
-    const filename = `NouTube_bookmarks_${Date.now()}.csv`
+    const filename = `YTPremium_bookmarks_${Date.now()}.csv`
     await saveFile(filename, exportBookmarksCsv())
   }
 
@@ -1154,7 +1338,7 @@ export const SettingsTransferContent: React.FC<{
         <View className={surfaceCls}>
           <SettingsActionRow
             label={t('settings.importList')}
-            description="Plain text, copied links, or a NouTube CSV export"
+            description="Texto, enlaces copiados o una exportación CSV"
             icon="playlist-add"
             onPress={() => {
               void onClickImportList()

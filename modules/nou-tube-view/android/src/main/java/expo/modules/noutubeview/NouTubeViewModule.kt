@@ -1,13 +1,18 @@
 package expo.modules.noutubeview
 
+import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.view.accessibility.CaptioningManager
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.webkit.ProxyConfig
 import androidx.webkit.ProxyController
 import androidx.webkit.WebViewFeature
+import expo.modules.kotlin.Promise
 import expo.modules.kotlin.functions.Coroutine
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
@@ -19,6 +24,7 @@ import java.io.InputStream
 import java.util.zip.ZipInputStream
 
 class NouTubeViewModule : Module() {
+  private val orientationHandler = Handler(Looper.getMainLooper())
   private var lastProxyKey: String? = null
 
   private fun ytDlp(): NouYtDlp {
@@ -32,7 +38,7 @@ class NouTubeViewModule : Module() {
       return
     }
 
-    val proxyKey = "${settings.proxyEnabled}|${settings.proxyType}|${settings.proxyHost}|${settings.proxyPort}"
+    val proxyKey = NouProxy.webViewRule() ?: ""
     if (proxyKey == lastProxyKey) {
       return
     }
@@ -40,9 +46,7 @@ class NouTubeViewModule : Module() {
 
     val executor = java.util.concurrent.Executor { command -> command.run() }
     if (settings.proxyEnabled && settings.proxyHost.isNotBlank()) {
-      val type = if (settings.proxyType == "socks") "socks" else "http"
-      val portStr = if (settings.proxyPort.isNotBlank()) ":${settings.proxyPort}" else ""
-      val proxyRule = "$type://${settings.proxyHost}$portStr"
+      val proxyRule = NouProxy.webViewRule() ?: return
       val proxyConfig = ProxyConfig.Builder()
         .addProxyRule(proxyRule)
         .build()
@@ -119,9 +123,24 @@ class NouTubeViewModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("NouTubeView")
 
-    Events("log", "sleepTimer", "downloadProgress", "captionStyle", "desktopMode", "pictureInPicture", "appUpdateProgress")
+    Events("log", "sleepTimer", "downloadProgress", "captionStyle", "desktopMode", "pictureInPicture", "feedNotificationOpened", "appUpdateProgress")
+
+    OnNewIntent { intent ->
+      if (NouNotifications.takeFeedTap(intent)) {
+        sendEvent("feedNotificationOpened", mapOf<String, Any>())
+      }
+    }
 
     OnCreate {
+      orientationHandler.post {
+        (appContext.reactContext ?: appContext.currentActivity)?.let {
+          NouOrientationPreferences.restore(it)
+        }
+        appContext.currentActivity?.let { activity ->
+          nouOrientationPolicy.reapplyForced { activity.requestedOrientation = it }
+        }
+      }
+      appContext.reactContext?.applicationContext?.let { NouDiscord.init(it) }
       val manager = captioning() ?: return@OnCreate
       val listener = object : CaptioningManager.CaptioningChangeListener() {
         override fun onEnabledChanged(enabled: Boolean) = emitCaptionStyle()
@@ -134,9 +153,54 @@ class NouTubeViewModule : Module() {
     }
 
     OnDestroy {
+      NouProxy.close()
       captioningListener?.let { captioningManager?.removeCaptioningChangeListener(it) }
       captioningListener = null
       captioningManager = null
+    }
+
+    OnActivityEntersForeground {
+      orientationHandler.post {
+        appContext.currentActivity?.let { activity ->
+          nouOrientationPolicy.reapplyForced { activity.requestedOrientation = it }
+        }
+      }
+    }
+
+    Function("areNotificationsEnabled") {
+      val context = appContext.reactContext
+      context != null && NouNotifications.areEnabled(context)
+    }
+
+    // Resolves to whether notifications may be posted; Android 13 and later ask the user first.
+    AsyncFunction("requestNotificationPermission") { promise: Promise ->
+      val context = appContext.reactContext
+      val permissions = appContext.permissions
+      if (context == null) {
+        promise.resolve(false)
+      } else if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || permissions == null) {
+        promise.resolve(NouNotifications.areEnabled(context))
+      } else {
+        permissions.askForPermissions(
+          { promise.resolve(NouNotifications.areEnabled(context)) },
+          Manifest.permission.POST_NOTIFICATIONS
+        )
+      }
+    }
+
+    Function("postNotification") { channelId: String, channelName: String, id: Int, title: String, body: String ->
+      val context = appContext.reactContext
+      try {
+        context != null && NouNotifications.post(context, channelId, channelName, id, title, body)
+      } catch (e: Exception) {
+        nouController.log("postNotification failed: ${e.message}")
+        false
+      }
+    }
+
+    // A cold start from a feed notification tap, which OnNewIntent doesn't see.
+    Function("takeFeedNotificationLaunch") {
+      NouNotifications.takeFeedTap(appContext.currentActivity?.intent)
     }
 
     Function("getSystemCaptionStyle") {
@@ -198,6 +262,36 @@ class NouTubeViewModule : Module() {
       Unit
     }
 
+    // YTPremium: arranque limpio de la versión nueva (lib/clean-start.ts). Borra los
+    // datos del navegador interno (cookies = sesión de Google, almacenamiento, caché)
+    // y la yt-dlp actualizada, para que vuelva la que trae la app. Los videos
+    // descargados no se tocan. Las APIs del WebView van en el hilo principal.
+    AsyncFunction("clearLegacyData") { promise: Promise ->
+      val ctx = appContext.reactContext?.applicationContext
+      if (ctx == null) {
+        promise.resolve(false)
+        return@AsyncFunction
+      }
+      Handler(Looper.getMainLooper()).post {
+        try {
+          val cookies = android.webkit.CookieManager.getInstance()
+          cookies.removeAllCookies(null)
+          cookies.flush()
+          android.webkit.WebStorage.getInstance().deleteAllData()
+        } catch (e: Throwable) {
+          android.util.Log.e("YTPremium", "clearLegacyData webview", e)
+        }
+        try {
+          File(ctx.cacheDir, "WebView").deleteRecursively()
+          File(ctx.cacheDir, "org.chromium.android_webview").deleteRecursively()
+          File(ctx.noBackupFilesDir, "youtubedl-android/yt-dlp").deleteRecursively()
+        } catch (e: Throwable) {
+          android.util.Log.e("YTPremium", "clearLegacyData files", e)
+        }
+        promise.resolve(true)
+      }
+    }
+
     Function("isSystemDesktopMode") {
       isSystemDesktopMode(appContext.currentActivity ?: appContext.reactContext)
     }
@@ -217,8 +311,17 @@ class NouTubeViewModule : Module() {
     }
 
     Function("setSettings") { settings: NouSettings ->
+      orientationHandler.post {
+        (appContext.reactContext ?: appContext.currentActivity)?.let {
+          NouOrientationPreferences.save(it, settings.forceLandscape)
+        }
+        nouOrientationPolicy.update(settings.forceLandscape) { orientation ->
+          appContext.currentActivity?.requestedOrientation = orientation
+        }
+      }
       NouProxy.update(settings)
       NouAdBlock.update(settings)
+      NouDiscord.update(settings)
       applyProxy(settings)
       if (NouMediaButtons.update(settings)) {
         nouController.refreshMediaNotification()
@@ -277,7 +380,8 @@ class NouTubeViewModule : Module() {
           "error" to false,
           "filePath" to result.savedPath
         ))
-      } catch (e: Exception) {
+      } catch (e: Throwable) {
+        // Errors too: without this terminal event the download stays on "Starting..." forever.
         sendEvent("downloadProgress", mapOf(
           "url" to url,
           "progress" to 0f,
@@ -319,6 +423,30 @@ class NouTubeViewModule : Module() {
 
     Function("getTranslationSupportedLanguages") {
       NouTranslation.getSupportedLanguages()
+    }
+
+    // Resolves once the login screen is closed, with or without a token.
+    AsyncFunction("discordLogin") { promise: Promise ->
+      val activity = appContext.currentActivity
+      if (activity == null) {
+        promise.resolve(mapOf("loggedIn" to NouDiscord.isLoggedIn()))
+        return@AsyncFunction
+      }
+      // A request still waiting on the login screen is answered by this one.
+      val previous = NouDiscord.onLoginFinished
+      NouDiscord.onLoginFinished = {
+        previous?.invoke()
+        promise.resolve(mapOf("loggedIn" to NouDiscord.isLoggedIn()))
+      }
+      activity.startActivity(Intent(activity, DiscordLoginActivity::class.java))
+    }
+
+    Function("discordLogout") {
+      NouDiscord.logout()
+    }
+
+    Function("getDiscordStatus") {
+      mapOf("loggedIn" to NouDiscord.isLoggedIn())
     }
 
     View(NouTubeView::class) {

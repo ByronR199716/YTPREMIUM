@@ -5,14 +5,15 @@ import icon from '../../resources/icon.png?asset'
 import { setMainWindow } from './lib/main-window'
 import { bindDeeplink } from './lib/deeplink'
 import { genDesktopFile } from './lib/linux'
-import { interceptHttpRequest, watchWebviewNavigations } from './lib/intercept'
+import { interceptHttpRequest } from './lib/intercept'
+import { checkForUpdateOnStart } from './lib/auto-update'
 import { initMainChannel } from './ipc/main'
 import contextMenu from 'electron-context-menu'
 import { getUserAgent } from '@/lib/useragent'
 import { isSupportedUrl, normalizeSupportedUrl } from '@/lib/supported-url'
 import { uiClient } from './ipc/ui'
-import { initAccessDeviceChannel } from './lib/access-device'
-import { initAppUpdateChannel } from './lib/app-update'
+import { resolveVideoLinkTitle } from './lib/link-title'
+import { watchShortcuts } from './lib/shortcuts'
 
 app.userAgentFallback = getUserAgent(process.platform)
 
@@ -86,7 +87,6 @@ function createWindow(): void {
     showLookUpSelection: boolean
     showSearchWithGoogle: boolean
     showSelectAll: boolean
-    labels: Record<string, string>
     prepend: (_defaultActions: unknown, params: Electron.ContextMenuParams) => Electron.MenuItemConstructorOptions[]
   } => ({
     showCopyImage: false,
@@ -94,42 +94,26 @@ function createWindow(): void {
     showLookUpSelection: false,
     showSearchWithGoogle: false,
     showSelectAll: false,
-    labels: {
-      cut: 'Cortar',
-      copy: 'Copiar',
-      paste: 'Pegar',
-      selectAll: 'Seleccionar todo',
-      copyLink: 'Copiar enlace',
-      copyImage: 'Copiar imagen',
-      copyImageAddress: 'Copiar dirección de la imagen',
-      copyVideoAddress: 'Copiar dirección del video',
-      saveImage: 'Guardar imagen',
-      saveImageAs: 'Guardar imagen como…',
-      saveVideo: 'Guardar video',
-      saveVideoAs: 'Guardar video como…',
-      saveLinkAs: 'Guardar enlace como…',
-      inspect: 'Inspeccionar elemento',
-      services: 'Servicios',
-    },
     prepend: (_defaultActions: unknown, params: Electron.ContextMenuParams): Electron.MenuItemConstructorOptions[] => {
       const url = resolveTargetUrl(params.linkURL)
       return [
         {
-          label: 'Abrir en pestaña nueva',
+          label: 'Open Link in New Tab',
           visible: Boolean(params.linkURL) && isSupportedUrl(url),
           click: () => {
             void uiClient.openInAppTab(normalizeSupportedUrl(url))
           },
         },
         {
-          label: 'Guardar en favoritos',
+          label: 'Star',
           visible: Boolean(params.linkURL) && isSupportedUrl(url),
-          click: () => {
-            void uiClient.star(normalizeSupportedUrl(url), params.linkText)
+          click: async () => {
+            const title = await resolveVideoLinkTitle(wc, url, params.linkText)
+            void uiClient.star(normalizeSupportedUrl(url), title)
           },
         },
         {
-          label: 'Imagen en imagen',
+          label: 'Picture-in-Picture',
           visible: params.mediaType === 'video',
           click: () => {
             wc.executeJavaScript(
@@ -152,7 +136,9 @@ function createWindow(): void {
   })
   // @ts-expect-error electron-context-menu types mismatch
   contextMenu.default({ ...getContextMenuOptions(mainWindow.webContents), window: mainWindow.webContents })
+  watchShortcuts(mainWindow.webContents)
   mainWindow.webContents.on('did-attach-webview', (e, wc) => {
+    watchShortcuts(wc)
     // @ts-expect-error electron-context-menu types mismatch
     contextMenu.default({ ...getContextMenuOptions(wc), window: wc })
     wc.setWindowOpenHandler((details) => {
@@ -175,14 +161,11 @@ function createWindow(): void {
 // Some APIs can only be used after this event occurs.
 app.whenReady().then(() => {
   // Set app user model id for windows
-  electronApp.setAppUserModelId('ec.ytpremium.desktop')
+  electronApp.setAppUserModelId('com.electron')
 
   interceptHttpRequest()
-  watchWebviewNavigations()
 
   initMainChannel()
-  initAccessDeviceChannel()
-  initAppUpdateChannel()
 
   // Default open or close DevTools by F12 in development
   // and ignore CommandOrControl + R in production.
@@ -215,3 +198,4 @@ app.on('window-all-closed', () => {
 
 bindDeeplink()
 
+checkForUpdateOnStart()

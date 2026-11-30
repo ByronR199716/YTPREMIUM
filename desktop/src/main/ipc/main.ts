@@ -1,25 +1,28 @@
 import { setInterceptionBlockAds, setInterceptionBlocklist, toggleInterception } from 'main/lib/intercept.js'
 import { openLoginWindow } from 'main/lib/login-window.js'
-import { signOutAll } from 'main/lib/sign-out.js'
-import { ensureYtDlp, supportsJsRuntimes, updateYtDlp } from 'main/lib/ytdlp.js'
-import { ensureFfmpeg, getFfmpegPath, ytDlpEnv, ytDlpRuntimeArgs } from 'main/lib/ffmpeg.js'
-import { existsSync as fileExists } from 'fs'
+import { ensureYtDlp, updateYtDlp } from 'main/lib/ytdlp.js'
 import { checkForUpdate, isUpdateSupported, quitAndInstall } from 'main/lib/auto-update.js'
 import { consumePendingDeeplinks } from 'main/lib/deeplink.js'
 import { MAIN_CHANNEL } from './constants.js'
 import { uiClient } from './ui.js'
 import { applyProxy, getProxyUrl } from 'main/lib/proxy.js'
+import {
+  discordLogin,
+  discordLogout,
+  getDiscordStatus,
+  setDiscordPlayback,
+  setDiscordPresence,
+} from 'main/lib/discord.js'
 import { ipcMain, session, app, shell, dialog, net } from 'electron'
 import { spawn, exec } from 'child_process'
 import fs from 'fs/promises'
 import path from 'path'
 
 const interfaces = {
-  clearData: async () => {
-    await session.fromPartition('persist:webview').clearData()
-    await session.fromPartition('').clearData({ origins: ['https://music.youtube.com', 'https://www.youtube.com'] })
+  clearData: () => {
+    session.fromPartition('persist:webview').clearData()
+    session.fromPartition('').clearData({ origins: ['https://music.youtube.com', 'https://www.youtube.com'] })
   },
-  signOutAll,
   fetchFeed: async (url: string) => {
     try {
       const controller = new AbortController()
@@ -49,16 +52,11 @@ const interfaces = {
   quitAndInstall,
   listFormats: async (url: string, useCookies = false): Promise<{ title: string; formats: FormatOption[] }> => {
     const binary = await ensureYtDlp()
-    const runtimeArgs = (await supportsJsRuntimes()) ? ytDlpRuntimeArgs() : []
     return withCookiesArgs(
       useCookies,
       (cookiesArgs) =>
         new Promise<{ title: string; formats: FormatOption[] }>((resolve, reject) => {
-          const proc = spawn(
-            binary,
-            [...ytDlpProxyArgs(), ...runtimeArgs, ...cookiesArgs, '--dump-json', '--no-playlist', url],
-            { env: ytDlpEnv() },
-          )
+          const proc = spawn(binary, [...ytDlpProxyArgs(), ...cookiesArgs, '--dump-json', '--no-playlist', url])
           // Collect raw buffers and decode once, so multi-byte characters split across
           // chunks are not corrupted.
           const stdoutChunks: Buffer[] = []
@@ -116,37 +114,30 @@ const interfaces = {
     // yt-dlp skip the download as already-downloaded and nothing new is saved.
     const outputTemplate = `${outputDir}/%(title)s [%(format_id)s].%(ext)s`
     const isMp3 = formatId === 'bestaudio-mp3'
-    // Exact-format-id picks (the full format list) can be VP9/AV1/Opus, which do not always
+    const isOpus = formatId.startsWith('opus:')
+    // Exact-format-id picks can be VP9/AV1, which do not always
     // fit in mp4 — let yt-dlp choose the container for those.
     const isCuratedFormat = formatId.startsWith('bestvideo') || formatId.startsWith('bestaudio')
-    const runtimeArgs = (await supportsJsRuntimes()) ? ytDlpRuntimeArgs() : []
-    // Needed to join video and audio (every quality above 360p) and for MP3.
-    // Fetched once on first use; the first download waits for it.
-    if (process.platform === 'win32' && !fileExists(getFfmpegPath())) {
-      uiClient.downloadProgress({ url, line: 'Preparando FFmpeg (solo la primera vez)…', done: false })
-    }
-    const ffmpegPath = await ensureFfmpeg()
-    const ffmpegArgs = ffmpegPath ? ['--ffmpeg-location', ffmpegPath] : []
     return withCookiesArgs(useCookies, (cookiesArgs) => {
       const args = [
         ...ytDlpProxyArgs(),
-        ...runtimeArgs,
-        ...ffmpegArgs,
         ...cookiesArgs,
         url,
         '-f',
-        isMp3 ? 'bestaudio/best' : formatId,
+        isMp3 ? 'bestaudio/best' : isOpus ? formatId.slice('opus:'.length) : formatId,
         '-o',
         outputTemplate,
         '--no-playlist',
         ...(isMp3
           ? ['--extract-audio', '--audio-format', 'mp3', '--add-metadata', '--embed-thumbnail']
-          : isCuratedFormat
-            ? ['--merge-output-format', 'mp4']
-            : []),
+          : isOpus
+            ? ['--extract-audio', '--audio-format', 'opus']
+            : isCuratedFormat
+              ? ['--merge-output-format', 'mp4']
+              : []),
       ]
       return new Promise<void>((resolve, reject) => {
-        const proc = spawn(binary, args, { env: ytDlpEnv() })
+        const proc = spawn(binary, args)
         let filePath = ''
         let buffer = ''
         let lastLine = ''
@@ -188,6 +179,10 @@ const interfaces = {
         }
         proc.stdout.on('data', onData)
         proc.stderr.on('data', onData)
+        proc.once('error', (error) => {
+          lastLine = `Failed to run yt-dlp: ${error.message}`
+          reject(new Error(lastLine))
+        })
         proc.on('close', (code) => {
           const tail = buffer.trim()
           // Final update with the last line if any, and done=true. A failure reports everything
@@ -216,6 +211,11 @@ const interfaces = {
     await shell.openPath(filePath)
   },
   setProxy: applyProxy,
+  discordLogin,
+  discordLogout,
+  getDiscordStatus,
+  setDiscordPresence,
+  setDiscordPlayback,
   setCookie: async (cookie: string) => {
     const ses = session.fromPartition('persist:webview')
     const items = cookie.split(';').map((x) => x.trim())
@@ -434,13 +434,17 @@ function buildAdvancedOptions(formats: any[], audioFormats: any[]): FormatOption
 
   for (const f of bestPerAudioCodec.values()) {
     const abr = Math.round(f.abr || f.tbr || 0)
+    const codec = codecLabel(f.acodec)
+    const isOpus = codec === 'Opus'
     options.push({
-      formatId: f.format_id,
-      label: `Audio ${codecLabel(f.acodec)}`,
-      description: [f.ext?.toUpperCase(), abr ? `${abr} kbps` : '', formatSize(f)].filter(Boolean).join(' · '),
+      formatId: isOpus ? `opus:${f.format_id}` : f.format_id,
+      label: `Audio ${codec}`,
+      description: [isOpus ? 'OPUS' : f.ext?.toUpperCase(), abr ? `${abr} kbps` : '', formatSize(f)]
+        .filter(Boolean)
+        .join(' · '),
       advanced: true,
       kind: 'audio',
-      codec: codecLabel(f.acodec),
+      codec,
     })
   }
 

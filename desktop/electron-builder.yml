@@ -1,7 +1,5 @@
-# YTPremium para computadora (basado en NouTube Desktop, AGPL-3.0).
-appId: ec.ytpremium.desktop
-productName: YTPremium
-copyright: Basado en NouTube (Nonbili Inc.), software libre bajo licencia AGPL-3.0
+appId: jp.nonbili.noutube
+productName: NouTube
 directories:
   buildResources: build
 files:
@@ -14,36 +12,44 @@ files:
   - '!changelogs/*'
 asarUnpack:
   - resources/**
+protocols:
+  - name: NouTube
+    schemes:
+      - noutube
 win:
-  executableName: YTPremium
-  icon: build/icon.ico
-  target:
-    - target: nsis
-      arch: [x64]
+  executableName: noutube
 nsis:
-  artifactName: YTPremium-${version}-Setup.${ext}
-  oneClick: false
-  allowToChangeInstallationDirectory: true
-  perMachine: false
-  shortcutName: YTPremium
-  uninstallDisplayName: YTPremium
+  artifactName: ${productName}-${version}-setup.${ext}
+  shortcutName: ${productName}
+  uninstallDisplayName: ${productName}
   createDesktopShortcut: always
-  createStartMenuShortcut: true
-  language: '3082'
-  installerLanguages: [es_ES]
+appx:
+  artifactName: ${productName}-${version}.${ext}
+  identityName: NonbiliInc.NouTube
+  publisher: CN=E9477937-876C-417D-81DD-D63DDBACDEC2
+  publisherDisplayName: Nonbili
 mac:
   entitlementsInherit: build/entitlements.mac.plist
+  extendInfo:
+    - NSDocumentsFolderUsageDescription: Application requests access to the user's Documents folder.
+    - NSDownloadsFolderUsageDescription: Application requests access to the user's Downloads folder.
 dmg:
-  artifactName: YTPremium-${version}-${arch}.${ext}
+  artifactName: ${productName}-${version}-${arch}.${ext}
 linux:
-  executableName: ytpremium
+  executableName: noutube
   executableArgs:
     - --ozone-platform=x11
   target:
     - AppImage
+    - snap
+  maintainer: Nonbili Inc.
   category: Utility
 appImage:
-  artifactName: YTPremium-${version}.${ext}
+  artifactName: ${productName}-${version}.${ext}
+snap:
+  artifactName: noutube_${version}_${arch}.${ext}
 npmRebuild: false
-# Sin "publish": la app no busca actualizaciones (ver src/main/lib/auto-update.ts).
-publish: null
+publish:
+  provider: github
+  owner: nonbili
+  repo: NouTube-Desktop

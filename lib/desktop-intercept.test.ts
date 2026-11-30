@@ -11,10 +11,11 @@ it('streams filtered get_watch player data through the Electron protocol handler
     'transfer-encoding': 'chunked',
   } })
   mock.module('electron', () => ({
-    app: { getPath: () => '/tmp', isPackaged: false },
     net: {},
     session: { fromPartition: () => ({
-      setCertificateVerifyProc() {},
+      setCertificateVerifyProc() {
+        throw new Error('YouTube interception must use the default certificate verifier')
+      },
       protocol: {
         isProtocolHandled: () => false,
         handle(_scheme: string, callback: typeof handler) { handler = callback },

@@ -1,4 +1,4 @@
-import { app, net, session, type WebContents } from 'electron'
+import { net, session } from 'electron'
 import {
   RE_INTERCEPT,
   transformBrowseResponse,
@@ -8,6 +8,8 @@ import {
   transformSearchResponse,
 } from 'noutube/lib/intercept'
 import { transformWatchResponseStream } from 'noutube/lib/watch-response-stream'
+import { transformHtmlStream } from './html-stream'
+import { noAdPlayerRequestBody, noAdWatchUrl } from './no-ad-request'
 import { createDefaultBlocklistSnapshot, normalizeBlocklist, type BlocklistSnapshot } from 'noutube/lib/blocklist'
 
 let currentBlocklist = createDefaultBlocklistSnapshot()
@@ -23,86 +25,16 @@ export function setInterceptionBlockAds(enabled: boolean) {
   transformOptions = { blockAds: enabled !== false }
 }
 
-function findJsonBounds(text: string, startIndex: number) {
-  let braceCount = 0
-  let inString = false
-  let stringChar = ''
-  let escaped = false
-  const jsonStart = text.indexOf('{', startIndex)
-  if (jsonStart === -1) return null
-
-  for (let i = jsonStart; i < text.length; i++) {
-    const char = text[i]
-    if (escaped) {
-      escaped = false
-      continue
-    }
-    if (char === '\\') {
-      escaped = true
-      continue
-    }
-    if (inString) {
-      if (char === stringChar) {
-        inString = false
-      }
-      continue
-    }
-    if (char === '"' || char === "'" || char === '`') {
-      inString = true
-      stringChar = char
-      continue
-    }
-    if (char === '{') {
-      braceCount++
-    } else if (char === '}') {
-      braceCount--
-      if (braceCount === 0) {
-        return { start: jsonStart, end: i + 1 }
-      }
-    }
-  }
-  return null
-}
-
-// JSON.stringify happily emits `<`, which would end the inline <script> early.
-// YouTube itself escapes these, so mirror that.
-function escapeForScriptTag(json: string) {
-  return json.replace(/</g, '\\u003c').replace(/>/g, '\\u003e').replace(/&/g, '\\u0026')
-}
-
-function transformEmbeddedJson(html: string, key: string, transform: (json: string) => string) {
-  let index = html.indexOf(`var ${key} =`)
-  if (index === -1) {
-    index = html.indexOf(`${key} =`)
-    if (index === -1) {
-      return html
-    }
-  }
-
-  const bounds = findJsonBounds(html, index)
-  if (!bounds) {
-    return html
-  }
-
-  try {
-    const transformed = escapeForScriptTag(transform(html.slice(bounds.start, bounds.end)))
-    return html.slice(0, bounds.start) + transformed + html.slice(bounds.end)
-  } catch (e) {
-    console.error(`Failed to transform ${key} inside HTML:`, e)
-    return html
-  }
-}
-
-function transformHtml(html: string) {
-  // ytInitialData carries the server-rendered feed (home, subscriptions, watch
-  // sidebar), which is where feed ads and blocklisted items come from on first
-  // paint; continuations go through /youtubei/v1/browse below.
-  const withoutAds = transformEmbeddedJson(html, 'ytInitialData', (json) =>
-    transformBrowseResponse(json, currentBlocklist, transformOptions),
-  )
-  return transformEmbeddedJson(withoutAds, 'ytInitialPlayerResponse', (json) =>
-    transformPlayerResponse(json, undefined, transformOptions),
-  )
+// ytInitialData carries the server-rendered feed (home, subscriptions, watch
+// sidebar), which is where feed ads and blocklisted items come from on first
+// paint; continuations go through /youtubei/v1/browse below.
+function transformHtml(body: ReadableStream<Uint8Array>) {
+  const options = transformOptions
+  const blocklist = currentBlocklist
+  return transformHtmlStream(body, {
+    ytInitialData: (json) => transformBrowseResponse(json, blocklist, options),
+    ytInitialPlayerResponse: (json) => transformPlayerResponse(json, undefined, options),
+  })
 }
 
 function isYouTubeHost(url: string) {
@@ -138,22 +70,33 @@ function isDocumentRequest(req: Request) {
   return (req.headers.get('accept') || '').includes('text/html')
 }
 
+async function requestWithoutAds(req: Request, endpoint: string | undefined, isDocument: boolean) {
+  try {
+    if (isDocument) {
+      const url = noAdWatchUrl(req.url)
+      return url ? new Request(url, req) : req
+    }
+    if (req.method === 'POST' && (endpoint === 'player' || endpoint === 'get_watch')) {
+      const body = noAdPlayerRequestBody(
+        endpoint,
+        new Uint8Array(await req.clone().arrayBuffer()),
+        req.headers.get('content-encoding'),
+      )
+      if (body) {
+        const headers = new Headers(req.headers)
+        headers.delete('content-encoding')
+        headers.delete('content-length')
+        return new Request(req.url, { method: req.method, headers, body })
+      }
+    }
+  } catch (e) {
+    console.error(`Failed to request ${req.url} without ads:`, e)
+  }
+  return req
+}
+
 export function interceptHttpRequest() {
   const ses = session.fromPartition('persist:webview')
-
-  ses.setCertificateVerifyProc((request, callback) => {
-    if (
-      request.hostname.endsWith('.youtube.com') ||
-      request.hostname.endsWith('.googlevideo.com') ||
-      request.hostname.endsWith('.ytimg.com') ||
-      request.hostname.endsWith('.ggpht.com') ||
-      request.hostname === 'youtube.com'
-    ) {
-      callback(0)
-    } else {
-      callback(-3)
-    }
-  })
 
   if (ses.protocol.isProtocolHandled('https')) {
     return
@@ -177,7 +120,8 @@ export function interceptHttpRequest() {
 
     let res: Response
     try {
-      res = await ses.fetch(req, {
+      const upstream = transformOptions.blockAds ? await requestWithoutAds(req, target?.match?.[1], isDocument) : req
+      res = await ses.fetch(upstream, {
         bypassCustomProtocolHandlers: true,
       })
     } catch (e) {
@@ -199,7 +143,10 @@ export function interceptHttpRequest() {
       status: res.status,
       headers,
     }
-    if (!isHtml && match?.[1] === 'get_watch' && res.body) {
+    if (isHtml && res.body) {
+      return new Response(transformHtml(res.body), responseInit)
+    }
+    if (match?.[1] === 'get_watch' && res.body) {
       const options = transformOptions
       return new Response(
         transformWatchResponseStream(res.body, (text) => transformGetWatchResponse(text, options)),
@@ -209,10 +156,6 @@ export function interceptHttpRequest() {
 
     const text = await res.text()
     try {
-      if (isHtml) {
-        return new Response(transformHtml(text), responseInit)
-      }
-
       if (match) {
         switch (match[1]) {
           case 'browse':
@@ -244,140 +187,4 @@ export function toggleInterception(enabled: boolean) {
       ses.protocol.unhandle('https')
     }
   }
-}
-
-// YTPremium: Google sign-in never happens inside the YouTube tabs.
-// - The https handler above breaks it (Google's cookies land in the wrong
-//   jar: "401 ... formato incorrecto").
-// - Google refuses embedded Chromium ("No puedes acceder").
-// - Switching the tab's user agent in the middle of the redirect chain makes
-//   Chromium reload the page and the sign-in hangs.
-// So any tab navigation to accounts.google.com is cancelled and the sign-in
-// opens in its own window (login-window.ts), which is Firefox for its whole
-// life and runs with the interception off.
-function isSignInUrl(url: string) {
-  try {
-    return new URL(url).hostname === 'accounts.google.com'
-  } catch {
-    return false
-  }
-}
-
-let pendingSignIn = false
-let pendingSignOut = false
-
-// YouTube's own "Salir" (youtube.com/logout → accounts.google.com/Logout) and
-// Google's "Agregar cuenta" (AddSession): both mean a different account is
-// next, so the app wipes Google's memory of this browser first (sign-out.ts).
-function isSignOutUrl(url: string) {
-  try {
-    const { hostname, pathname } = new URL(url)
-    const path = pathname.toLowerCase()
-    if (hostname === 'accounts.google.com') {
-      return path.startsWith('/logout')
-    }
-    return (
-      (hostname === 'youtube.com' || hostname.endsWith('.youtube.com')) && (path === '/logout' || path.startsWith('/logout/'))
-    )
-  } catch {
-    return false
-  }
-}
-
-function isAddAccountUrl(url: string) {
-  try {
-    const { hostname, pathname, search } = new URL(url)
-    return hostname === 'accounts.google.com' && /addsession/i.test(pathname + search)
-  } catch {
-    return false
-  }
-}
-
-function signOutLater(then?: () => void) {
-  if (pendingSignOut) return
-  pendingSignOut = true
-  setTimeout(() => {
-    void import('./sign-out')
-      .then(({ signOutAll }) => signOutAll())
-      .catch((e) => console.error('Sign-out failed:', e))
-      .finally(() => {
-        pendingSignOut = false
-        then?.()
-      })
-  }, 0)
-}
-
-// Never stop or start navigations from inside a navigation event: Chromium
-// crashes the whole app if a navigation is cancelled while it is still being
-// set up (the app closed as soon as "Acceder" was clicked in pc-build-7).
-// Only the cancellable events call preventDefault; everything else is
-// deferred to the next turn of the event loop.
-function openSignInLater(url?: string) {
-  if (pendingSignIn) return
-  pendingSignIn = true
-  setTimeout(() => {
-    pendingSignIn = false
-    void import('./login-window')
-      .then(({ openLoginWindow }) => openLoginWindow(url))
-      .catch((e) => console.error('Sign-in window failed:', e))
-  }, 0)
-}
-
-function navigationDetails(event: any, legacyUrl?: string, legacyMainFrame?: boolean) {
-  const url: string | undefined = event?.url ?? legacyUrl
-  const isMainFrame: boolean | undefined = event?.isMainFrame ?? legacyMainFrame
-  return { url, isMainFrame }
-}
-
-function watchWebview(contents: WebContents) {
-  // Cancellable: the tab stays where it was and the sign-in window opens.
-  const onCancellable = (event: any, legacyUrl?: string, _inPlace?: boolean, legacyMainFrame?: boolean) => {
-    const { url, isMainFrame } = navigationDetails(event, legacyUrl, legacyMainFrame)
-    if (!url || isMainFrame === false) return
-    if (isSignOutUrl(url)) {
-      event?.preventDefault?.()
-      signOutLater()
-      return
-    }
-    if (!isSignInUrl(url)) return
-    event?.preventDefault?.()
-    if (isAddAccountUrl(url)) {
-      signOutLater(() => openSignInLater())
-      return
-    }
-    openSignInLater(url)
-  }
-  contents.on('will-navigate', onCancellable)
-  contents.on('will-redirect', onCancellable)
-
-  // Anything that still ends up on Google inside a tab (typed URL, loadURL):
-  // once it has committed, go back and open the sign-in window instead.
-  contents.on('did-navigate', (_event, url) => {
-    if (isSignOutUrl(url)) {
-      signOutLater()
-      return
-    }
-    if (!isSignInUrl(url)) return
-    setTimeout(() => {
-      if (contents.isDestroyed()) return
-      if (contents.navigationHistory?.canGoBack?.()) {
-        contents.navigationHistory.goBack()
-      } else {
-        contents.loadURL('https://www.youtube.com/')
-      }
-    }, 0)
-    openSignInLater(url)
-  })
-}
-
-let watchingWebviews = false
-
-export function watchWebviewNavigations() {
-  if (watchingWebviews) return
-  watchingWebviews = true
-  app.on('web-contents-created', (_event, contents) => {
-    if (contents.getType() === 'webview') {
-      watchWebview(contents)
-    }
-  })
 }

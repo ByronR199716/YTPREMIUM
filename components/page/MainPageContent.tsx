@@ -26,10 +26,10 @@ import { describeDownloadError } from '@/lib/download-error'
 import { t } from 'i18next'
 import { downloads$ } from '@/states/downloads'
 import { resolveUserAgent } from '@/lib/useragent'
-import { handleShortcuts } from '@/desktop/src/renderer/lib/shortcuts'
 import { retryNativeViewCall } from '@/lib/native-view-call'
 import { openPastedUrl } from '@/lib/paste-url'
 import { usePasteUrl } from '@/lib/hooks/usePasteUrl'
+import { useWebviewFocusReturn } from '@/lib/hooks/useWebviewFocusReturn'
 import { history$ } from '@/states/history'
 import { buildUserScriptSources, userScriptsInvalidationSource } from '@/lib/user-styles'
 import { getUserStylesSnapshot, userStyles$ } from '@/states/user-styles'
@@ -104,6 +104,27 @@ const executeQuietly = (webview: WebviewTag | null, script: string) => {
   } catch {}
 }
 
+// WebKit throws on localStorage while the webview is still on about:blank,
+// which must not keep the settings from reaching a page that is already up.
+const settingsSyncScript = (value: string) =>
+  `try { localStorage.setItem('nou:settings', '${value}') } catch {} window.NouTube?.setSettings?.(${value})`
+
+/* Keeps a background tab's video paused until the tab is first shown, so
+ * restoring several watch pages at startup does not play them all at once.
+ * Media events do not bubble, hence the capture listener on the document. */
+const holdPlaybackSource = `(() => {
+  window._nou_holdPlayback = true
+  const pause = (video) => { try { video.pause() } catch {} }
+  if (!window._nou_holdPlaybackInstalled) {
+    window._nou_holdPlaybackInstalled = true
+    document.addEventListener('play', (e) => {
+      if (window._nou_holdPlayback && e.target instanceof HTMLMediaElement) pause(e.target)
+    }, true)
+  }
+  document.querySelectorAll('video, audio').forEach((video) => { if (!video.paused) pause(video) })
+})()`
+const releasePlaybackSource = 'window._nou_holdPlayback = false'
+
 /* Tells the page which half of the split watch view it is, so it can hand over
  * the links the other half owns (see content/split-view.ts). */
 const splitRolePrelude = (enabled: boolean, role: 'browse' | 'player', mini = false) =>
@@ -156,6 +177,10 @@ const DesktopTabView: React.FC<{
   const readyRef = useRef(false)
   const initialUrlRef = useRef(tab.pageUrl || tab.url)
   const lastRequestedUrlRef = useRef(tab.url)
+  // Set for a tab mounted in the background (every inactive tab on restore)
+  // and cleared the first time it is shown; a tab switched away from keeps
+  // playing as before.
+  const holdPlaybackRef = useRef(!isActive)
   const hideShorts = useValue(settings$.hideShorts)
   const preferH264 = useValue(settings$.preferH264)
   const clickbaitThumbnail = useValue(settings$.clickbaitThumbnail)
@@ -186,10 +211,7 @@ const DesktopTabView: React.FC<{
     if (!readyRef.current) return
     const settings = getContentSettingsSnapshot()
     const value = JSON.stringify(settings)
-    executeQuietly(
-      webviewRef.current,
-      `localStorage.setItem('nou:settings', '${value}'); window.NouTube?.setSettings?.(${value})`,
-    )
+    executeQuietly(webviewRef.current, settingsSyncScript(value))
   }, [])
 
   const toggleShorts = useCallback((hide?: boolean) => {
@@ -209,6 +231,12 @@ const DesktopTabView: React.FC<{
   useEffect(() => {
     if (!isActive || !webviewRef.current) {
       return
+    }
+    if (holdPlaybackRef.current) {
+      holdPlaybackRef.current = false
+      if (readyRef.current) {
+        executeQuietly(webviewRef.current, releasePlaybackSource)
+      }
     }
     ui$.webview.set(ObservableHint.opaque(webviewRef.current))
     ui$.pageUrl.set(tab.pageUrl || tab.url)
@@ -243,11 +271,14 @@ const DesktopTabView: React.FC<{
       if (isActive) {
         ui$.webview.set(ObservableHint.opaque(webview))
       }
+      if (holdPlaybackRef.current) {
+        executeQuietly(webview, holdPlaybackSource)
+      }
       // Bridged on the webview we just injected into, so background tabs get
-      // the keyboard and paste listeners too.
+      // the paste listener too.
       executeQuietly(
         webview,
-        `window.isAndroid = false;\n${buildPrelude()}\n${contentJs}\n;window.NouTube?.bridgeShortcuts?.()`,
+        `window.isAndroid = false;\n${buildPrelude()}\n${contentJs}\n;window.NouTube?.bridgePaste?.()`,
       )
       // One call per script: a malformed script must not take the others, or
       // the content bundle above, down with it.
@@ -275,18 +306,15 @@ const DesktopTabView: React.FC<{
       }
       refreshCanGoBack()
     }
-    const onIpcMessage = (e: { channel: string; args: any[] }) => onMessage(e.channel, e.args[0])
+    const onIpcMessage = (e: { channel: string; args: any[] }) =>
+      // Tabs play independently, so the Discord presence has to know which one this came from.
+      onMessage(e.channel, e.channel === 'playback' ? { ...e.args[0], source: tab.id } : e.args[0])
     const onFavicon = (e: { favicons: string[] }) => {
       tabs$.setTabMeta({ title: webview.getTitle(), icon: e.favicons.at(-1) }, index)
     }
     const onTitle = (e: { title: string }) => {
       tabs$.setTabMeta({ title: e.title || webview.getTitle() }, index)
     }
-    const onInput = ((e: Electron.Event & { input: Electron.Input }) => {
-      if (e.input.type === 'keyDown') {
-        handleShortcuts(e.input)
-      }
-    }) as unknown as (e: Event) => void
 
     webview.addEventListener('dom-ready', onDomReady)
     webview.addEventListener('did-start-loading', onStartLoading)
@@ -299,7 +327,6 @@ const DesktopTabView: React.FC<{
     webview.addEventListener('ipc-message', onIpcMessage)
     webview.addEventListener('page-favicon-updated', onFavicon)
     webview.addEventListener('page-title-updated', onTitle)
-    webview.addEventListener('before-input-event', onInput)
 
     return () => {
       webview.removeEventListener('dom-ready', onDomReady)
@@ -313,7 +340,6 @@ const DesktopTabView: React.FC<{
       webview.removeEventListener('ipc-message', onIpcMessage)
       webview.removeEventListener('page-favicon-updated', onFavicon)
       webview.removeEventListener('page-title-updated', onTitle)
-      webview.removeEventListener('before-input-event', onInput)
     }
   }, [
     buildPrelude,
@@ -371,6 +397,7 @@ export const MainPageContent: React.FC<{ contentJs: string }> = ({ contentJs }) 
   const pageUrl = useValue(ui$.pageUrl)
   const embedVideoId = useValue(ui$.embedVideoId)
   usePasteUrl()
+  useWebviewFocusReturn()
   const tabs = useValue(tabs$.tabs)
   const activeTabIndex = useValue(tabs$.activeTabIndex)
   const activePageUrl = useValue(tabs$.activePageUrl)
@@ -443,7 +470,7 @@ export const MainPageContent: React.FC<{ contentJs: string }> = ({ contentJs }) 
   const userStylesState = useValue(userStyles$)
   const userScriptsOnStart = buildUserScriptSources(getUserStylesSnapshot(userStylesState))
   const preludeJs =
-    `window.NouTubeAndroidAdRequests = ${isAndroid};` +
+    `window.NouTubeNoAdRequests = ${isAndroid || isIos};` +
     `window.NouTubeInitialSettings = ${JSON.stringify(contentSettings)};` +
     `window.NouTubeHideShorts = ${hideShorts ? 'true' : 'false'};` +
     `window.NouTubePreferH264 = ${preferH264 ? 'true' : 'false'};` +
@@ -495,7 +522,7 @@ export const MainPageContent: React.FC<{ contentJs: string }> = ({ contentJs }) 
       if (payload.done) {
         if (payload.error) {
           console.error('download error', payload)
-          const { messageKey, detail } = describeDownloadError(payload.line || '')
+          const { messageKey, detail } = describeDownloadError(payload.line || '', isIos)
           downloads$[payload.url].assign({
             phase: 'error',
             errorMsg: messageKey ? t(messageKey) : detail || t('modals.downloadFailed'),
@@ -518,7 +545,7 @@ export const MainPageContent: React.FC<{ contentJs: string }> = ({ contentJs }) 
   const toggleShorts = useCallback(
     (hide?: boolean) => {
       for (const ref of nativeViews()) {
-        ref.executeJavaScript(hide ? 'NouTube.hideShorts()' : 'NouTube.showShorts()')
+        executeQuietly(ref, hide ? 'window.NouTube?.hideShorts?.()' : 'window.NouTube?.showShorts?.()')
       }
     },
     [nativeViews],
@@ -528,10 +555,10 @@ export const MainPageContent: React.FC<{ contentJs: string }> = ({ contentJs }) 
     const snapshot = getUserStylesSnapshot()
     const value = JSON.stringify(snapshot)
     for (const ref of nativeViews()) {
-      ref.executeJavaScript(`window.NouTube.setUserStyles(${value})`)
-      ref.executeJavaScript(userScriptsInvalidationSource)
+      executeQuietly(ref, `window.NouTube?.setUserStyles?.(${value})`)
+      executeQuietly(ref, userScriptsInvalidationSource)
       for (const source of buildUserScriptSources(snapshot)) {
-        ref.executeJavaScript(source)
+        executeQuietly(ref, source)
       }
     }
   }, [nativeViews])
@@ -540,7 +567,7 @@ export const MainPageContent: React.FC<{ contentJs: string }> = ({ contentJs }) 
     const snapshot = getBlocklistSnapshot()
     const value = JSON.stringify(snapshot)
     for (const ref of nativeViews()) {
-      ref.executeJavaScript(`window.NouTube?.setBlocklist?.(${value})`)
+      executeQuietly(ref, `window.NouTube?.setBlocklist?.(${value})`)
     }
     if (isWeb) {
       void mainClient.setBlocklist(snapshot)
@@ -549,14 +576,12 @@ export const MainPageContent: React.FC<{ contentJs: string }> = ({ contentJs }) 
 
   const syncSettingsToWebview = useCallback(() => {
     const settings = getContentSettingsSnapshot()
-    // queueSize lets the page skip on its own when the app's queue is empty
-    // (see NouTube.next in content/noutube.ts): asking the app first does not
-    // work in the background, where its events only arrive once it is opened.
+    // YTPremium: queueSize lets the page skip on its own when the app's queue is
+    // empty (see NouTube.next in content/noutube.ts): asking the app first does
+    // not work in the background, where its events only arrive once it is opened.
     const value = JSON.stringify({ ...settings, queueSize: queue$.bookmarks.get().length })
     for (const ref of nativeViews()) {
-      ref.executeJavaScript(
-        `localStorage.setItem('nou:settings', '${value}'); window.NouTube?.setSettings?.(${value})`,
-      )
+      executeQuietly(ref, settingsSyncScript(value))
     }
     if (isWeb) {
       // Electron strips ads in the main process rather than in the page (see
@@ -699,6 +724,12 @@ export const MainPageContent: React.FC<{ contentJs: string }> = ({ contentJs }) 
           })
           break
         }
+        case 'playback':
+          // Desktop only; the main process holds the Discord connection.
+          if (isWeb && settings$.discordPresence.peek()) {
+            void mainClient.setDiscordPlayback(data)
+          }
+          break
         case 'play-state':
           if (source === 'player') {
             setPlayerPlaying(Boolean(ui$.playerUrl.get() && data?.playing))
@@ -730,6 +761,7 @@ export const MainPageContent: React.FC<{ contentJs: string }> = ({ contentJs }) 
             trackQueueEnded(endedUrl)
             const nextUrl = getNextQueueUrl(endedUrl, {
               resumeUnrelated: manualNext || !settings$.disableAutoplay.get(),
+              ...(manualNext && data?.ytMusic === true ? { ytMusic: true } : {}),
             })
             if (nextUrl) {
               if (isWeb) {
@@ -743,11 +775,7 @@ export const MainPageContent: React.FC<{ contentJs: string }> = ({ contentJs }) 
             } else if (manualNext) {
               // Skip in the page directly: NouTube.next() would bridge back here.
               const ref = source === 'player' ? playerRef.current : nativeRef.current
-              // skipToNext() handles what nextVideo() alone cannot: YouTube
-              // Music's own queue (shuffle) and lone videos (see noutube.ts).
-              ref?.executeJavaScript(
-                'window.NouTube?.skipToNext ? NouTube.skipToNext() : document.getElementById("movie_player")?.nextVideo()',
-              )
+              ref?.executeJavaScript('NouTube.skipToNext()')
             }
           }
           break
@@ -758,9 +786,6 @@ export const MainPageContent: React.FC<{ contentJs: string }> = ({ contentJs }) 
         case 'download':
           ui$.toolsModalUrl.set(data.url)
           ui$.toolsModalOpen.set(true)
-          break
-        case 'keyup':
-          handleShortcuts(data)
           break
         case 'paste':
           openPastedUrl(data)
@@ -1048,12 +1073,20 @@ export const MainPageContent: React.FC<{ contentJs: string }> = ({ contentJs }) 
       type: settings.proxyType,
       host: settings.proxyHost,
       port: settings.proxyPort,
-    })
+      username: settings.proxyUsername,
+      password: settings.proxyPassword,
+    }).catch(() => showToast(t('settings.proxy.applyFailed')))
   }, [])
 
   useEffect(() => {
     syncProxyToSession()
   }, [syncProxyToSession])
+
+  useObserveEffect(settings$.discordPresence, ({ value }) => {
+    if (isWeb) {
+      void mainClient.setDiscordPresence(Boolean(value))
+    }
+  })
 
   useObserveEffect(settings$.proxyEnabled, ({ previous }) => {
     if (previous === undefined) return
@@ -1068,6 +1101,15 @@ export const MainPageContent: React.FC<{ contentJs: string }> = ({ contentJs }) 
     syncProxyToSession()
   })
   useObserveEffect(settings$.proxyPort, ({ previous }) => {
+    if (previous === undefined) return
+    syncProxyToSession()
+  })
+
+  useObserveEffect(settings$.proxyUsername, ({ previous }) => {
+    if (previous === undefined) return
+    syncProxyToSession()
+  })
+  useObserveEffect(settings$.proxyPassword, ({ previous }) => {
     if (previous === undefined) return
     syncProxyToSession()
   })
@@ -1108,19 +1150,21 @@ export const MainPageContent: React.FC<{ contentJs: string }> = ({ contentJs }) 
   // Built once and handed to whichever wrapper is showing, so React keeps the
   // same native view across a mode change instead of remounting it.
   const playerView = (
-    <NouTubeView
-      ref={playerRef}
-      style={{
-        flex: 1,
-      }}
-      useragent={userAgent}
-      pullToRefreshEnabled={false}
-      textZoom={defaultZoom}
-      scriptOnStart={`window.isAndroid = true;\n${splitRolePrelude(splitWatchView, 'player', playerMini)}window.NouTubePlayerWarmup = window.NouTubePlayerWarmup || ${!playerUrl};\n${preludeJs}\n${contentJs}`}
-      userScriptsOnStart={userScriptsOnStart}
-      onLoad={onPlayerLoad}
-      onMessage={onPlayerMessage}
-    />
+    <>
+      <NouTubeView
+        ref={playerRef}
+        style={{
+          flex: 1,
+        }}
+        useragent={userAgent}
+        pullToRefreshEnabled={false}
+        textZoom={defaultZoom}
+        scriptOnStart={`window.isAndroid = true;\n${splitRolePrelude(splitWatchView, 'player', playerMini)}window.NouTubePlayerWarmup = window.NouTubePlayerWarmup || ${!playerUrl};\n${preludeJs}\n${contentJs}`}
+        userScriptsOnStart={userScriptsOnStart}
+        onLoad={onPlayerLoad}
+        onMessage={onPlayerMessage}
+      />
+    </>
   )
 
   return (

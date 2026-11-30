@@ -1,4 +1,7 @@
 import NouTubeViewModule from '@/modules/nou-tube-view'
+import { StorageAccessFramework } from 'expo-file-system/legacy'
+import { isAndroid } from './utils'
+import { settings$ } from '@/states/settings'
 import type { UpdateCheckResult } from '../desktop/src/main/lib/auto-update'
 
 export type FormatOption = {
@@ -17,7 +20,6 @@ export type FormatOption = {
 
 export interface MainClient {
   clearData(): Promise<void> | void
-  signOutAll(): Promise<void> | void
   toggleInterception(enabled: boolean): Promise<void> | void
   listFormats(url: string, useCookies: boolean): Promise<{ title: string; formats: FormatOption[] }>
   downloadVideo(url: string, formatId: string, outputDir: string, useCookies: boolean): Promise<void>
@@ -33,6 +35,9 @@ export interface MainClient {
   isUpdateSupported(): Promise<boolean>
   checkForUpdate(): Promise<UpdateCheckResult>
   quitAndInstall(): Promise<void> | void
+  discordLogin(): Promise<{ loggedIn: boolean }>
+  discordLogout(): Promise<void> | void
+  getDiscordStatus(): Promise<{ loggedIn: boolean }> | { loggedIn: boolean }
 }
 
 type NouTubeDownloadClient = {
@@ -41,13 +46,15 @@ type NouTubeDownloadClient = {
   getDownloadsPath?: MainClient['getDownloadsPath']
   openFile?: MainClient['openFile']
   updateYtDlp?: MainClient['updateYtDlp']
+  discordLogin?: MainClient['discordLogin']
+  discordLogout?: MainClient['discordLogout']
+  getDiscordStatus?: MainClient['getDiscordStatus']
 }
 
 const nativeModule = NouTubeViewModule as NouTubeDownloadClient
 
 export const mainClient: MainClient = {
   async clearData() {},
-  async signOutAll() {},
   async toggleInterception() {},
   async listFormats(url, useCookies) {
     if (typeof nativeModule.listFormats !== 'function') {
@@ -72,7 +79,12 @@ export const mainClient: MainClient = {
     }
   },
   async selectFolder() {
-    return null
+    if (!isAndroid) return null
+    const currentPath = settings$.downloadPath.peek()
+    const result = await StorageAccessFramework.requestDirectoryPermissionsAsync(
+      currentPath.startsWith('content://') ? currentPath : null,
+    )
+    return result.granted ? result.directoryUri : null
   },
   async openFolder() {},
   async openFile(filePath) {
@@ -111,4 +123,16 @@ export const mainClient: MainClient = {
     return { status: 'not-available' }
   },
   async quitAndInstall() {},
+  async discordLogin() {
+    if (typeof nativeModule.discordLogin !== 'function') {
+      return { loggedIn: false }
+    }
+    return nativeModule.discordLogin()
+  },
+  async discordLogout() {
+    return nativeModule.discordLogout?.()
+  },
+  async getDiscordStatus() {
+    return nativeModule.getDiscordStatus?.() ?? { loggedIn: false }
+  },
 }

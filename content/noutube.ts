@@ -6,6 +6,7 @@ import {
 import { playDefaultAudio, restoreLastPlaying } from './player'
 import { getPlayerFormats } from './player-formats'
 import { navigateWatch } from './split-view'
+import { getVideoLinkTitle } from './link-title'
 import { emit, isYTMusic } from './utils'
 import { createDefaultUserStylesSnapshot, type UserStylesSnapshot } from '../lib/user-styles'
 import { createDefaultBlocklistSnapshot, type BlocklistSnapshot } from '../lib/blocklist'
@@ -28,14 +29,11 @@ let blocklist = createDefaultBlocklistSnapshot()
 const getPlayer = (): any => document.getElementById('movie_player')
 
 let bridged = false
-function bridgeShortcuts() {
+function bridgePaste() {
   if (bridged) {
     return
   }
   bridged = true
-  window.addEventListener('keyup', (e) => {
-    emit('keyup', { key: e.key, metaKey: e.metaKey, ctrlKey: e.ctrlKey })
-  })
   window.addEventListener('paste', (e) => {
     /* Leave pastes into YouTube's search box, comment box etc. alone. */
     if (isEditable(e.target) || isEditable(document.activeElement)) {
@@ -135,12 +133,13 @@ function skipToPrevious() {
 
 // The skip itself, once the app has ruled out its own queue (NouTube.next()
 // asks the app first, unless the queue is known to be empty).
+// YTPremium:
 // - YouTube Music keeps the real "Up next" queue (shuffle included) in its own
-//   UI, so the player's playlist can be empty or stale. Pressing its own next
-//   button is what the user would do, and works in the background too.
+//   UI, so pressing its own next button is what the user would do; it follows
+//   shuffle and works in the background too. nextVideo() is the fallback.
 // - m.youtube.com playlists live in the page, not the player: skipInPlaylist.
 // - A lone m.youtube.com video has no playlist at all; the next song is the
-//   one autoplay starts at the end, so jump to the end.
+//   one autoplay starts at the end, so jump to the end (unless autoplay is off).
 function skipToNext() {
   const pressed = pressedNextButton
   pressedNextButton = undefined
@@ -166,7 +165,8 @@ function skipToNext() {
     }
   } else {
     if (skipInPlaylist('next')) return
-    if (!new URL(document.location.href).searchParams.has('list')) {
+    const autoplayOff = (getSettings() as { disableAutoplay?: boolean }).disableAutoplay === true
+    if (!autoplayOff && !new URL(document.location.href).searchParams.has('list')) {
       const duration = player?.getDuration?.()
       if (duration > 0 && !player?.getVideoData?.()?.isLive) {
         player.seekTo(duration, true)
@@ -178,17 +178,19 @@ function skipToNext() {
 }
 
 function next() {
-  // The app only needs to be asked when its own queue has something in it.
-  // Asking goes through the app's event loop, which does not run while the
-  // app is in the background: every skip then waited until the app was opened
-  // again. With an empty queue (the usual case) skip right here, the same way
-  // prev does.
+  // YTPremium: the app only needs to be asked when its own queue has something
+  // in it. Asking goes through the app's event loop, which does not run while
+  // the app is in the background: every skip then waited until the app was
+  // opened again. With an empty queue (the usual case) skip right here, the
+  // same way prev does.
   const queueSize = (getSettings() as { queueSize?: number }).queueSize
   if (window.NouTubeI && queueSize !== 0) {
     // The page url stops naming the playing video once the user browses
     // away with the mini player, so prefer the player's own.
     const videoUrl = getPlayer()?.getVideoUrl?.() || ''
-    emit('playback-next', { url: videoUrl.includes('v=') ? videoUrl : document.location.href })
+    const url = videoUrl.includes('v=') ? videoUrl : document.location.href
+    // The YouTube Music player names its videos with www.youtube.com urls.
+    emit('playback-next', isYTMusic ? { url, ytMusic: true } : { url })
   } else {
     skipToNext()
   }
@@ -264,6 +266,7 @@ export function initNouTube() {
   }
 
   return {
+    getVideoLinkTitle,
     getSettings,
     setSettings,
     getUserStyles,
@@ -305,7 +308,7 @@ export function initNouTube() {
     },
     playDefaultAudio,
     restoreLastPlaying,
-    bridgeShortcuts,
+    bridgePaste,
     getPlayerFormats,
   }
 }

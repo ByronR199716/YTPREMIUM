@@ -58,7 +58,7 @@
     "unsubscribe": "Annulla iscrizione",
     "reload": "Ricarica",
     "share": "Condividi",
-    "pip": "Picture in picture",
+    "pip": "Picture-in-Picture",
     "duplicateTab": "Duplica scheda",
     "close": "Chiudi",
     "tools": "Strumenti",
@@ -109,7 +109,13 @@
     "playbackQuality": "Qualità di riproduzione",
     "sharePageUrl": "URL della pagina",
     "shareVideoUrl": "URL del video",
-    "shareIncludePosition": "Includi la posizione attuale"
+    "shareIncludePosition": "Includi la posizione attuale",
+    "useDownloadsFolder": "Usa cartella Download",
+    "failedToSelectFolder": "Impossibile selezionare una cartella. Riprova.",
+    "downloadIosHint": "Scarica un singolo file MP4, se disponibile. Scarica solo i video per i quali hai l'autorizzazione al salvataggio.",
+    "exportDownload": "Esporta",
+    "downloadErrorSignInIos": "YouTube richiede una sessione con accesso effettuato per questo video, funzionalità non supportata su iOS.",
+    "downloadErrorFormatIos": "Per questo video non è disponibile alcun formato MP4 progressivo compatibile."
   },
   "update": {
     "check": "Controlla aggiornamenti",
@@ -163,7 +169,7 @@
     "emptyBodyNoChannels": "Gli aggiornamenti dei canali YouTube preferiti compariranno qui.",
     "emptyTitleFolder": "Nessun aggiornamento in {{folder}}",
     "emptyTitleChannel": "Nessun aggiornamento da {{channel}}",
-    "emptyBodyFiltered": "Al momento non ci sono video recenti qui. Controlla più tardi oppure passa a Tutte.",
+    "emptyBodyFiltered": "Al momento non ci sono video recenti. Riprova più tardi oppure passa alla visualizzazione \"Tutti\".",
     "emptyActionFetchNow": "Aggiorna ora",
     "fetchToastSuccess": "Feed aggiornato",
     "fetchToastRunning": "Aggiornamento già in corso",
@@ -178,7 +184,8 @@
     "notificationSummary_one": "{{count}} nuovo video da {{channels}} canali",
     "notificationSummary_other": "{{count}} nuovi video da {{channels}} canali",
     "notificationBody_one": "{{count}} nuovo video da {{channel}}",
-    "notificationBody_other": "{{count}} nuovi video da {{channel}}"
+    "notificationBody_other": "{{count}} nuovi video da {{channel}}",
+    "communityPost": "Post della community"
   },
   "settings": {
     "label": "Impostazioni",
@@ -209,7 +216,13 @@
       "host": "Host proxy",
       "port": "Porta proxy",
       "hostPlaceholder": "es. 127.0.0.1 o proxy.esempio.com",
-      "portPlaceholder": "es. 1080"
+      "portPlaceholder": "es. 1080",
+      "username": "Nome utente",
+      "password": "Password",
+      "credentialsHint": "Facoltativo. Le modifiche vengono applicate poco dopo che smetti di digitare. Le credenziali restano su questo dispositivo e sono escluse da backup e sincronizzazione. Finché l'autenticazione è attiva, altre app su questo dispositivo possono usare il relay proxy locale.",
+      "applyFailed": "Impossibile applicare le impostazioni del proxy.",
+      "credentialsHintIos": "Opzionale. Le modifiche saranno effettive poco dopo aver smesso di digitare. Le credenziali rimangono su questo dispositivo e sono escluse dai backup e dalla sincronizzazione.",
+      "iosRequires17": "Su iOS 16, è possibile utilizzare un proxy HTTP solo per i feed. La navigazione tramite proxy, i protocolli SOCKS e l'autenticazione richiedono iOS 17 o versioni successive."
     },
     "autoHideHeader": "Nascondi e mostra la barra degli strumenti in base allo scorrimento",
     "autoHideSidebar": "Nascondi automaticamente la barra laterale e mostrala al passaggio del mouse",
@@ -259,8 +272,8 @@
     "hideMixPlaylist": "Nascondi playlist mix",
     "miniPlayer": "Mini player",
     "miniPlayerHint": "Uscendo da un video, continua a riprodurlo in un angolo della pagina.",
-    "pictureInPicture": "Picture in picture",
-    "pictureInPictureHint": "Mantieni il video in riproduzione in una finestra flottante quando esci dall’app.",
+    "pictureInPicture": "Picture-in-picture",
+    "pictureInPictureHint": "Mantieni il video in riproduzione in una finestra mobile anche quando esci dall’app.",
     "preferH264": "Preferisci H.264 (blocca VP9/AV1)",
     "showDislikes": "Mostra i \"Non mi piace\"",
     "showOriginalVideoTitle": "Mostra il titolo originale del video",
@@ -316,6 +329,9 @@
         },
         "hideEndScreens": {
           "label": "Nascondi le schermate finali"
+        },
+        "hideComments": {
+          "label": "Nascondi commenti"
         }
       },
       "custom": {
@@ -421,7 +437,13 @@
     },
     "googleLoginCookieHint": "L'accesso tramite Google spesso non funziona nella visualizzazione web. Potrebbe essere necessario inserire i cookie da un browser in cui si è effettuato l'accesso.",
     "cookieFaq": "Come iniettare i cookie",
-    "injectCookieAction": "Inietta cookie"
+    "injectCookieAction": "Inietta cookie",
+    "disableAutoplay": "Disabilita autoplay",
+    "disableAutoplayHint": "Mantieni disattivato l'interruttore Riproduzione automatica di YouTube per evitare l'avvio dei video consigliati successivi. Le code e le playlist continuano a essere riprodotte.",
+    "forceLandscape": "Forza orientamento orizzontale",
+    "forceLandscapeDescription": "Sui telefoni, mantieni l'app in modalità orizzontale anche quando la rotazione automatica è disattivata. Su tablet e dispositivi pieghevoli aperti, Android potrebbe ignorare questa impostazione.",
+    "feedPosts": "Post della community nel feed",
+    "feedPostsDescription": "Controlla anche la scheda Post di ciascun canale salvato. L'aggiornamento dei feed consuma più dati."
   },
   "native": {
     "format_bestQuality": "Migliore qualità",
@@ -456,7 +478,21 @@
     "signOutSwitch": "Disconnettiti e cambia account",
     "expiresAt": "Si rinnova o scade: {{value}}",
     "termsOfUse": "Termini di utilizzo (EULA)",
-    "privacyPolicy": "Politica sulla riservatezza"
+    "privacyPolicy": "Politica sulla riservatezza",
+    "accountChoiceTitle": "Dati provenienti da un altro account",
+    "accountChoiceMessage": "I segnalibri, le cartelle, le impostazioni e gli stili di questo dispositivo sono stati sincronizzati con un altro account YTPremium. La sincronizzazione è in pausa finché non scegli cosa farne.",
+    "accountChoiceUseAccount": "Usa i dati di questo account",
+    "accountChoiceMerge": "Unisci questo dispositivo nell'account",
+    "accountChoiceLater": "Dopo",
+    "accountChoiceHint": "L'utilizzo dei dati di questo account sostituisce quelli presenti su questo dispositivo. L'unione aggiunge a questo account solo i dati presenti su questo dispositivo. In entrambi i casi, viene prima creato un backup di questo dispositivo.",
+    "accountChoiceToast": "La sincronizzazione è in pausa: questo dispositivo contiene dati di un altro account. Scegli cosa fare in Impostazioni › Sincronizzazione.",
+    "accountChoiceFailed": "Impossibile trasferire i dati a questo account: {{message}}",
+    "exportSwitchBackup": "Esporta i dati precedenti al cambio",
+    "exportSwitchBackupHint": "Salvato il {{date}}. Salva i segnalibri come file CSV e le impostazioni come file di backup, da importare in Impostazioni.",
+    "mergeBackupHint": "Un altro dispositivo ha modificato alcune delle stesse impostazioni di questo dispositivo e le modifiche sono state mantenute. Puoi ripristinare le impostazioni predefinite di questo dispositivo.",
+    "restoreMergeBackup": "Ripristina {{name}} da {{date}}",
+    "backupSettings": "impostazioni",
+    "backupUserStyles": "stili e script"
   },
   "pageLoadError": {
     "title": "Impossibile caricare questa pagina",
@@ -483,5 +519,20 @@
   },
   "history": {
     "cleared": "Cronologia ripulita"
+  },
+  "shortcuts": {
+    "title": "Scorciatoie da tastiera",
+    "hint": "Le scorciatoie da tastiera vengono ignorate durante la digitazione in un campo di testo.",
+    "newTab": "Nuova scheda",
+    "reopenClosedTab": "Riapri scheda chiusa",
+    "closeTab": "Chiudi scheda",
+    "selectTab": "Passa alla scheda 1-9",
+    "library": "Libreria",
+    "history": "Cronologia",
+    "openUrl": "Apri URL",
+    "download": "Download",
+    "settings": "Impostazioni",
+    "shortcuts": "Scorciatoie da tastiera",
+    "closeModal": "Chiudi finestra di dialogo o pannello"
   }
 }

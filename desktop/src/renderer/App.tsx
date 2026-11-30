@@ -4,21 +4,15 @@ import { Toaster } from 'react-hot-toast'
 import { useObserveEffect } from '@legendapp/state/react'
 import { useEffect } from 'react'
 import { initUiChannel } from './ipc/ui'
-import { handleShortcuts } from './lib/shortcuts'
-import { AccessGate } from 'noutube/components/access/AccessGate'
 
 function App(): React.JSX.Element {
   useEffect(() => {
     initUiChannel()
-    window.addEventListener('keyup', handleShortcuts)
-    return () => window.removeEventListener('keyup', handleShortcuts)
   }, [])
 
   return (
     <>
-      <AccessGate>
-        <MainPage contentJs={contentJs} />
-      </AccessGate>
+      <MainPage contentJs={contentJs} />
       <Toaster position="bottom-right" />
     </>
   )

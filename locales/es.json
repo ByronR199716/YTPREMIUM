@@ -99,7 +99,10 @@
     "showFewerFormats": "Mostrar menos formatos",
     "pinnedFormat": "Fijado",
     "pinFormat": "Fijar como formato predeterminado",
-    "unpinFormat": "Desfijar formato predeterminado"
+    "unpinFormat": "Desfijar formato predeterminado",
+    "useDownloadsFolder": "Usar la carpeta Descargas",
+    "failedToSelectFolder": "No se pudo elegir la carpeta. Inténtalo de nuevo.",
+    "exportDownload": "Exportar"
   },
   "sleepTimer": {
     "label": "Temporizador de apagado",
@@ -159,7 +162,8 @@
     "notificationSummary_one": "{{count}} vídeo nuevo de {{channels}} canales",
     "notificationSummary_other": "{{count}} videos nuevos de {{channels}} canales",
     "notificationBody_one": "{{count}} video nuevo de {{channel}}",
-    "notificationBody_other": "{{count}} vídeos nuevos de {{channel}}"
+    "notificationBody_other": "{{count}} vídeos nuevos de {{channel}}",
+    "communityPost": "Publicación de la comunidad"
   },
   "settings": {
     "hubHint": "Herramientas de reproducción, sincronización, importación y vista web en un solo lugar.",
@@ -183,8 +187,6 @@
     "hideMixPlaylist": "Ocultar listas de reproducción Mix",
     "miniPlayer": "Minirreproductor",
     "preferH264": "Preferir H.264 (bloquear VP9/AV1)",
-    "disableAutoplay": "Desactivar reproducción automática",
-    "disableAutoplayHint": "Mantiene apagada la reproducción automática de YouTube para que no salten videos recomendados. Las colas y listas siguen reproduciéndose.",
     "clickbaitThumbnail": {
       "label": "Evitar miniaturas clickbait",
       "hint": "Reemplazar las miniaturas del creador con fotogramas de vídeo autogenerados",
@@ -216,6 +218,9 @@
         },
         "hideEndScreens": {
           "label": "Ocultar pantallas finales"
+        },
+        "hideComments": {
+          "label": "Ocultar comentarios"
         }
       },
       "custom": {
@@ -286,13 +291,6 @@
       "button": "Iniciar sesión en YouTube"
     },
     "openUrlLabel": "Abrir URL compatible directamente",
-    "signOut": {
-      "label": "Cerrar sesión / cambiar de cuenta",
-      "hint": "Borra la cuenta de Google y YouTube de esta app. Úsalo antes de entrar con otra cuenta.",
-      "confirmTitle": "Cerrar sesión",
-      "confirmBody": "Se cerrará tu cuenta de YouTube y se borrarán los datos de Google de esta app. Tu código de acceso y tus ajustes se conservan.",
-      "done": "Sesión cerrada. Ya puedes entrar con otra cuenta."
-    },
     "webview": {
       "clearLabel": "Borrar datos de la vista web"
     },
@@ -347,7 +345,11 @@
       "host": "Servidor proxy",
       "port": "Puerto proxy",
       "hostPlaceholder": "e.j., 127.0.0.1 o proxy.ejemplo.com",
-      "portPlaceholder": "e.j., 1080"
+      "portPlaceholder": "e.j., 1080",
+      "username": "Usuario",
+      "password": "Contraseña",
+      "credentialsHint": "Opcional. Los cambios se aplican poco después de dejar de escribir. Los datos se quedan en este dispositivo y no se incluyen en copias de seguridad. Con la autenticación activada, otras apps de este dispositivo pueden usar el proxy local.",
+      "applyFailed": "No se pudo aplicar la configuración del proxy."
     },
     "toolbar": "Barra de herramientas",
     "toolbarButtons": "Botones de la barra de herramientas",
@@ -421,7 +423,22 @@
     "dynamicColor": {
       "label": "Color dinámico",
       "hint": "Usar la paleta de colores del sistema."
-    }
+    },
+    "toolbarButton": {
+      "library": "Biblioteca",
+      "back": "Atrás",
+      "forward": "Adelante",
+      "home": "Inicio",
+      "switchHome": "YouTube / YouTube Music",
+      "moveUp": "Subir",
+      "moveDown": "Bajar"
+    },
+    "disableAutoplay": "Desactivar reproducción automática",
+    "disableAutoplayHint": "Mantiene apagada la reproducción automática de YouTube para que no siga con videos recomendados. Las colas y listas siguen reproduciéndose.",
+    "feedPosts": "Publicaciones de la comunidad en el feed",
+    "feedPostsDescription": "Revisa también la pestaña Publicaciones de cada canal guardado. Actualizar los feeds usa más datos.",
+    "forceLandscape": "Forzar orientación horizontal",
+    "forceLandscapeDescription": "Mantiene la app en horizontal en los teléfonos, aunque la rotación automática esté apagada. Android puede ignorarlo en tablets y plegables abiertos."
   },
   "native": {
     "format_bestQuality": "Mejor calidad",
@@ -446,7 +463,7 @@
     "restore": "Restaurar compras",
     "manageIos": "Gestionar en App Store",
     "purchaseTitle": "Vincular suscripción",
-    "purchaseConfirm": "Se vinculará a {{email}} y activará la sincronización al iniciar sesión con esta cuenta de NouTube.",
+    "purchaseConfirm": "Se vinculará a {{email}} y activará la sincronización al iniciar sesión con esta cuenta de YTPremium.",
     "priceLoading": "Cargando el precio de App Store...",
     "purchasePending": "Compra pendiente. La sincronización se activará al aprobarse.",
     "productUnavailable": "El producto de App Store aún no está disponible.",

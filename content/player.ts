@@ -1,11 +1,12 @@
 import { retry, throttle } from 'es-toolkit'
-import { emit, log, isYTMusic, nouPolicy, parseJson } from './utils'
+import { emit, log, isEmbedFrame, isYTMusic, nouPolicy, nouStorage, parseJson } from './utils'
 import { hideLiveChat, showLiveChatButton, showLiveChatReplayButton } from './livechat'
 import { originalLabels } from './audio'
 import { clearSkipSegments, getSkipSegments, isSponsorBlockEnabled, renderSkipSegments, Segment } from './sponsorblock'
 import { playbackRates } from '../lib/playback-rate'
 import { applyCaptionFontScale } from './captions'
 import { applyAutoplayPolicy } from './autoplay'
+import { bindPlayerMedia, isPreviewPlayback, readPlayerProgress } from './player-progress'
 
 export let player: any
 let curVideoId = ''
@@ -19,7 +20,7 @@ const keys = {
 }
 
 function getSettings() {
-  return parseJson(localStorage.getItem(keys.settings), {}) as {
+  return parseJson(nouStorage.getItem(keys.settings), {}) as {
     playbackRate?: number
     playbackQuality?: string
     sponsorBlock?: boolean
@@ -53,7 +54,9 @@ function getSavedPlaybackQuality() {
 }
 
 function getVideoElement(player: any) {
-  const video = document.querySelector('#movie_player video') || player?.querySelector?.('video') || document.querySelector('video')
+  const video = player
+    ? player.querySelector?.('video')
+    : document.querySelector('#movie_player video') || document.querySelector('video')
   return video instanceof HTMLVideoElement ? video : null
 }
 
@@ -173,31 +176,20 @@ function applySavedPlaybackQuality(player: any) {
   }
 }
 
-export function handleMutations(mutations: MutationRecord[]) {
-  for (const mutation of mutations) {
-    for (const node of mutation.addedNodes.values()) {
-      const el = node as any
-      if (el.id == 'movie_player') {
-        handleVideoPlayer(el)
-      }
-    }
-  }
-  // YouTube Music mounts the player deep inside <ytmusic-player>, so the added
-  // node is an ancestor and the id check above never sees it -- the player goes
-  // unbound for the whole session and nothing ever reaches the media
-  // notification. A document lookup finds it wherever it lands, and stays cheap:
-  // at most one indexed id query per batch, and only while no live player is
-  // bound. A player YouTube has swapped out stops being connected, which is what
-  // lets its replacement be picked up.
-  if (!player?.__nouPlayerBound || !player.isConnected) {
-    const found = document.querySelector('#movie_player')
-    if (found) {
-      handleVideoPlayer(found)
-    }
+export function handleMutations(_mutations: MutationRecord[]) {
+  // The container can survive while YouTube replaces its video child. Check
+  // both on each DOM batch, including players mounted inside a new ancestor.
+  const found = document.querySelector('#movie_player')
+  if (found) {
+    handleVideoPlayer(found)
+  } else if (player && !player.isConnected) {
+    player.__nouPlayerCleanup?.()
+    player = undefined
   }
 }
 
 export function handleVideoPlayer(el: any) {
+  if (player !== el) player?.__nouPlayerCleanup?.()
   player = el
   // YouTube re-inserts #movie_player on its own, and the mutation observer
   // hands every insertion back here. Binding twice would double the listeners
@@ -205,14 +197,18 @@ export function handleVideoPlayer(el: any) {
   // below only refills when the video id changes -- overwriting a good history
   // entry with blanks.
   if (el.__nouPlayerBound) {
+    el.__nouSyncMedia?.()
     return
   }
   el.__nouPlayerBound = true
+  let active = true
+  const isCurrent = () => active && player === el && el.isConnected
   extendPlaybackRates(player)
   extendPlaybackQuality(player)
   // onApiChange fires when the player's modules (captions included) load, which
   // is the earliest point setOption('captions', ...) is accepted.
-  el.addEventListener('onApiChange', () => applyCaptionFontScale(el))
+  const onApiChange = () => { if (isCurrent()) applyCaptionFontScale(el) }
+  el.addEventListener('onApiChange', onApiChange)
   applySavedAutoplayPolicy()
   applyCaptionFontScale(el)
   let title = ''
@@ -222,51 +218,90 @@ export function handleVideoPlayer(el: any) {
   // pair one video's position with another's url: the trailing call replays the
   // snapshot it was given instead of re-reading the player as it is by then.
   const getProgress = (currentTime: number) => {
-    const { videoDetails } = el.getPlayerResponse?.() || {}
-    const videoId = videoDetails?.videoId
-    const url = player.getVideoUrl?.() || ''
-    if (!videoId || !url) {
-      return undefined
-    }
-    return {
-      url,
-      videoId,
-      title: videoDetails.title || '',
-      thumbnail: videoDetails.thumbnail?.thumbnails?.at(-1)?.url || '',
-      current: currentTime,
-      duration: Number(videoDetails.lengthSeconds) || 0,
-    }
+    const progress = isCurrent() ? readPlayerProgress(el, currentTime) : undefined
+    return progress && !isPreviewPlayback(document.location, progress.videoId) ? progress : undefined
   }
 
   const saveProgress = throttle((progress: NonNullable<ReturnType<typeof getProgress>>) => {
-    localStorage.setItem(keys.playing, JSON.stringify({ url: progress.url, current: progress.current }))
+    if (!isCurrent() || el.getPlayerResponse?.()?.videoDetails?.videoId !== progress.videoId) return
+    nouStorage.setItem(keys.playing, JSON.stringify({ url: progress.url, current: progress.current }))
     emit('progress', progress)
   }, 5000)
+  let lastProgressVideoId = ''
+  const recordProgress = (progress: NonNullable<ReturnType<typeof getProgress>>, immediate = false) => {
+    const changed = progress.videoId !== lastProgressVideoId
+    if (changed) {
+      saveProgress.cancel()
+      lastProgressVideoId = progress.videoId
+    }
+    saveProgress(progress)
+    // A newly identified video must not wait behind the previous video's
+    // five-second window, including when metadata arrived after its state event.
+    if (changed || immediate) saveProgress.flush()
+  }
   // One source for the play state in both notify paths below. YouTube reports
   // state 3 while it buffers, which the element still calls playing, so the two
   // disagree across a transition -- and a progress tick landing on the other
   // answer would undo the state a button press had just sent.
   const isPlaying = () => {
-    const video = getVideoElement(player)
+    const video = getVideoElement(el)
     return video ? !video.paused : el.getPlayerState() == 1
   }
+  // Android feeds its media session through NouTubeI, and the Discord presence
+  // rides along there. Desktop has no such channel, so it gets a message.
+  const emitPlayback = throttle(() => {
+    if (!isCurrent() || window.NouTubeI) {
+      return
+    }
+    const progress = getProgress(el.getCurrentTime?.() ?? 0)
+    if (progress) {
+      emit('playback', {
+        ...progress,
+        playing: isPlaying(),
+        rate: getVideoElement(el)?.playbackRate ?? 1,
+      })
+    }
+  }, 5000)
+  // Previews must not drive the media notification or SponsorBlock either.
+  const isPreview = () => isPreviewPlayback(document.location, el.getPlayerResponse?.()?.videoDetails?.videoId)
+  // What the native media session was last told. Leaving a playing video for
+  // a feed page still owes it the pause, but previews after that stay silent.
+  let reportedPlaying = false
+  const reportPlayState = (currentTime: number) => {
+    if (isPreview()) {
+      if (reportedPlaying) window.NouTubeI?.notifyProgress(false, currentTime)
+      reportedPlaying = false
+      return false
+    }
+    reportedPlaying = isPlaying()
+    window.NouTubeI?.notifyProgress(reportedPlaying, currentTime)
+    return true
+  }
   const notifyProgress = throttle(() => {
+    if (!isCurrent()) return
     if (!el.getCurrentTime) {
       hideLiveChat()
       return
     }
     const currentTime = el.getCurrentTime()
-    window.NouTubeI?.notifyProgress(isPlaying(), currentTime)
+    if (!reportPlayState(currentTime)) return
+    // YouTube can turn a playing preview into the watch page without another
+    // state change, so the per-video setup it skipped runs from here instead.
+    const videoId = el.getPlayerResponse?.()?.videoDetails?.videoId
+    if (document.location.host == 'm.youtube.com' && videoId && curVideoId != videoId) {
+      void onStateChange(el.getPlayerState?.())
+    }
+    emitPlayback()
     const progress = getProgress(currentTime)
     if (progress) {
-      saveProgress(progress)
+      recordProgress(progress)
     }
     if (isSponsorBlockEnabled() && curVideoId == skipSegments.videoId && skipSegments.segments.length) {
       renderSkipSegments(curVideoId, skipSegments.segments, duration || el.getDuration?.() || 0)
       for (const segment of skipSegments.segments) {
         const [start, end] = segment.segment
         if (currentTime > start && currentTime < end) {
-          player.seekTo(end)
+          el.seekTo(end)
           return
         }
       }
@@ -281,72 +316,100 @@ export function handleVideoPlayer(el: any) {
   // media notification then show what the video is not doing. The state itself
   // is cheap, so play and pause send it straight out.
   const notifyPlayState = () => {
-    window.NouTubeI?.notifyProgress(isPlaying(), el.getCurrentTime?.() ?? 0)
+    if (!isCurrent() || !reportPlayState(el.getCurrentTime?.() ?? 0)) return
+    emitPlayback()
+    emitPlayback.flush()
   }
 
   // Entering fullscreen or rotating resizes the progress bar, and the redraw
   // above only rides on playback ticks, so a paused video would keep segments
   // drawn at the old width.
   const redrawSegments = () => {
+    if (!isCurrent()) return
     if (isSponsorBlockEnabled() && curVideoId == skipSegments.videoId && skipSegments.segments.length) {
       renderSkipSegments(curVideoId, skipSegments.segments, duration || el.getDuration?.() || 0)
     }
   }
-  if (!segmentsResizeBinded) {
+  const onFullscreenChange = () => {
+    redrawSegments()
+    setTimeout(redrawSegments, 400)
+  }
+  const ownsResizeListeners = !segmentsResizeBinded
+  if (ownsResizeListeners) {
     segmentsResizeBinded = true
     window.addEventListener('resize', redrawSegments)
-    document.addEventListener('fullscreenchange', () => {
-      redrawSegments()
-      // The fullscreen transition animates, so catch the settled layout too.
-      setTimeout(redrawSegments, 400)
-    })
+    document.addEventListener('fullscreenchange', onFullscreenChange)
   }
 
-  let progressBinded = false
+  const media = bindPlayerMedia({
+    getMedia: () => getVideoElement(el),
+    isCurrent,
+    onProgress: notifyProgress,
+    onPlayState: notifyPlayState,
+    onRateChange: (video) => {
+      emit('playback-rate', { playbackRate: video.playbackRate })
+      emitPlayback()
+      emitPlayback.flush()
+    },
+    cancelPending: () => {
+      notifyProgress.cancel()
+      saveProgress.cancel()
+      emitPlayback.cancel()
+    },
+  })
+  const recordNow = () => {
+    const progress = getProgress(el.getCurrentTime?.() ?? 0)
+    if (progress) {
+      recordProgress(progress, true)
+    }
+  }
+  const syncMedia = () => {
+    if (media.sync() && [1, 2, 3].includes(el.getPlayerState?.())) recordNow()
+  }
+  el.__nouSyncMedia = syncMedia
   const onStateChange = async (state: number) => {
+    if (!isCurrent()) return
+    syncMedia()
     applySavedAutoplayPolicy()
     // The native mini player draws its own play/pause button, so it needs the
     // state transitions -- notifyProgress is throttled and too coarse for a
     // button the user just tapped.
     emit('play-state', { playing: state == 1 })
-    const { playabilityStatus, videoDetails } = el.getPlayerResponse() || {}
+    const { playabilityStatus, videoDetails } = el.getPlayerResponse?.() || {}
     if (!videoDetails) {
       hideLiveChat()
       return
     }
-    if (state == 0 && !isYTMusic) {
-      localStorage.removeItem(keys.playing)
-      emit('playback-end')
-    }
-    if (document.location.host == 'm.youtube.com' && document.location.pathname == '/') {
-      el.pauseVideo()
+    // A feed preview is not what the user is watching: its end must not clear
+    // the resume point or advance the queue, and it must not be unmuted or take
+    // over the media notification.
+    if (isPreviewPlayback(document.location, videoDetails.videoId)) {
+      if (document.location.pathname == '/') {
+        el.pauseVideo()
+      }
+      // Forget the last watched video, so opening it again after a preview
+      // sets it up afresh -- unmuted, with its own segments and controls.
+      curVideoId = ''
+      clearSkipSegments()
       return
     }
-    if (!progressBinded) {
-      const video = getVideoElement(player)
-      if (video) {
-        video.addEventListener('timeupdate', notifyProgress)
-        ;['play', 'pause'].forEach((evt) => {
-          video.addEventListener(evt, () => {
-            notifyPlayState()
-            notifyProgress()
-          })
-        })
-        video.addEventListener('ratechange', () => {
-          emit('playback-rate', { playbackRate: video.playbackRate })
-        })
-        progressBinded = true
-      }
+    if (state == 0 && !isYTMusic) {
+      nouStorage.removeItem(keys.playing)
+      emit('playback-end')
     }
-
     const { title: _title, author, thumbnail, lengthSeconds, videoId } = videoDetails
     renderFullscreenTitle(_title)
     if (curVideoId != videoId) {
       // The previous video's trailing save is still pending; letting it land
       // would put that video back at the top of the history, after this one.
       saveProgress.cancel()
-      player.unMute()
-      const thumb = thumbnail.thumbnails.at(-1)
+      recordNow()
+      // A site mutes its embed on purpose, typically so that it may autoplay,
+      // and the browser pauses a video that is unmuted without a user gesture.
+      if (!isEmbedFrame) {
+        el.unMute()
+      }
+      const thumb = thumbnail?.thumbnails?.at(-1)
       duration = +lengthSeconds
       title = _title
       window.NouTubeI?.notify(title, author, duration, thumb?.url || '')
@@ -363,24 +426,45 @@ export function handleVideoPlayer(el: any) {
         }
       }
 
+      applySavedPlaybackRate(el)
+      applySavedPlaybackQuality(el)
+
       clearSkipSegments()
       skipSegments = { videoId: '', segments: [] }
       if (isSponsorBlockEnabled()) {
-        const nextSkipSegments = await getSkipSegments(videoId)
-        // A previous request may finish after the user has navigated to a new
-        // video. Never let that stale response replace or paint the new video.
-        if (curVideoId !== videoId) {
-          return
+        try {
+          const nextSkipSegments = await getSkipSegments(videoId)
+          // A previous request may finish after the user has navigated to a new
+          // video. Never let that stale response replace or paint the new video.
+          if (!isCurrent() || curVideoId !== videoId) {
+            return
+          }
+          skipSegments = nextSkipSegments
+          renderSkipSegments(videoId, nextSkipSegments.segments, duration)
+        } catch (error) {
+          log('failed to load SponsorBlock segments', error)
         }
-        skipSegments = nextSkipSegments
-        renderSkipSegments(videoId, nextSkipSegments.segments, duration)
       }
-
-      applySavedPlaybackRate(player)
-      applySavedPlaybackQuality(player)
     }
   }
   el.addEventListener('onStateChange', onStateChange)
+  el.__nouPlayerCleanup = () => {
+    active = false
+    media.dispose()
+    // YouTube can remove its player API before we observe the replacement.
+    // The inactive guard above already makes any remaining callbacks inert.
+    el.removeEventListener?.('onStateChange', onStateChange)
+    el.removeEventListener?.('onApiChange', onApiChange)
+    if (ownsResizeListeners) {
+      window.removeEventListener('resize', redrawSegments)
+      document.removeEventListener('fullscreenchange', onFullscreenChange)
+      segmentsResizeBinded = false
+    }
+    el.__nouPlayerBound = false
+    delete el.__nouSyncMedia
+    delete el.__nouPlayerCleanup
+  }
+  syncMedia()
 
   // Binding can land mid-playback: YouTube Music mounts its player long after
   // the page, so the state change that would have set all this up has already
@@ -452,7 +536,7 @@ export async function playDefaultAudio() {
   player?.playVideo()
   const audioTracks: any[] = await retry(
     () => {
-      const tracks = player.getAvailableAudioTracks()
+      const tracks = player?.getAvailableAudioTracks?.() || []
       if (!tracks.length) {
         throw 'tracks not ready'
       }
@@ -469,7 +553,7 @@ export async function playDefaultAudio() {
       if (value && typeof value == 'object' && 'isDefault' in value && value.name) {
         if (originalLabels.some((x) => value.name.includes(x))) {
           selected = i.toString()
-          player.setAudioTrack(track)
+          player?.setAudioTrack?.(track)
         }
         options += `<option value="${i}">${value.name}</option>`
       }
@@ -496,7 +580,7 @@ export async function playDefaultAudio() {
     select.onchange = (e) => {
       const i = (e.target as HTMLSelectElement).value
       if (i != null) {
-        player.setAudioTrack(audioTracks[+i])
+        player?.setAudioTrack?.(audioTracks[+i])
       }
     }
   }
@@ -529,7 +613,8 @@ async function renderPlayOriginalAudioBtn() {
   `)
   container.onclick = (e) => {
     e.stopPropagation()
-    player.pauseVideo()
+    if (!player) return
+    player.pauseVideo?.()
     emit('embed', curVideoId)
   }
 
@@ -573,7 +658,7 @@ async function seekToSavedPosition(current: number) {
 }
 
 export function restoreLastPlaying() {
-  const value = parseJson(localStorage.getItem(keys.playing), {}) as { url?: string; current?: number }
+  const value = parseJson(nouStorage.getItem(keys.playing), {}) as { url?: string; current?: number }
   if (!value.url) {
     return
   }

@@ -8,6 +8,7 @@ export const builtinUserStyleIds = [
   'hide-home-feed',
   'hide-related-videos',
   'hide-end-screens',
+  'hide-comments',
 ] as const
 
 export type BuiltinUserStyleId = (typeof builtinUserStyleIds)[number]
@@ -148,6 +149,20 @@ export const builtinUserStyleDefinitions: BuiltinUserStyleDefinition[] = [
       }
     `,
   },
+  {
+    id: 'hide-comments',
+    labelKey: 'settings.userStyles.builtin.hideComments.label',
+    css: css`
+      yt-video-metadata-carousel-view-model,
+      ytd-comments#comments,
+      ytm-comments-entry-point-header-renderer,
+      ytm-comment-section-renderer,
+      #comment-teaser,
+      ytm-engagement-panel-section-list-renderer[target-id="engagement-panel-comments-section"] {
+        display: none !important;
+      }
+    `,
+  },
 ]
 
 export const builtinUserStyleDefinitionById = builtinUserStyleDefinitions.reduce(
@@ -166,6 +181,7 @@ export const createDefaultBuiltinUserStyles = (): Record<BuiltinUserStyleId, Bui
   'hide-home-feed': { enabled: false },
   'hide-related-videos': { enabled: false },
   'hide-end-screens': { enabled: false },
+  'hide-comments': { enabled: false },
 })
 
 export const createDefaultUserStylesSnapshot = (): UserStylesSnapshot => ({
@@ -241,7 +257,7 @@ export const buildUserScriptSources = (snapshot?: UserStylesSnapshot) =>
     try {
 ${script.js}
     } catch (e) {
-      console.error(${JSON.stringify('[NouTube user script] ' + script.name)}, e)
+      console.error(${JSON.stringify('[YTPremium user script] ' + script.name)}, e)
     }
   };
   if (${script.runAt === 'document-start' ? 'false' : 'true'} && document.readyState === 'loading') {
@@ -253,7 +269,7 @@ ${script.js}
   )
 
 export const buildUserScriptExecutionSource = (script: Pick<CustomUserScript, 'name' | 'js'>) => {
-  return `(() => { try {\n${script.js}\n} catch (e) { console.error(${JSON.stringify('[NouTube user script run] ' + script.name)}, e) } })();`
+  return `(() => { try {\n${script.js}\n} catch (e) { console.error(${JSON.stringify('[YTPremium user script run] ' + script.name)}, e) } })();`
 }
 
 const normalizeCustomUserStyle = (

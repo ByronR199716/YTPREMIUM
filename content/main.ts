@@ -15,12 +15,15 @@ import { installCommentTranslateButtons } from './translate'
 import { interceptClipboard } from './clipboard'
 import { installWatchNavigation } from './watch-nav'
 import { installFullscreenControls } from './fullscreen-controls'
-import { installPinchToFill } from './pinch-fill'
-import { installBackgroundFrames } from './background-frames'
+import { installIOSFullscreen } from './ios-fullscreen'
 import { installSystemCaptionStyle } from './captions'
 import { installEncodedAuthorNameFix } from './author-names'
 import { guardMediaSessionHandlers, installBackgroundGuard } from './background-guard'
 import { installSplitView, navigateWatch, setMuted, setNativeMini } from './split-view'
+import { installPlayerGestures } from './player-gestures'
+// YTPremium
+import { installPinchToFill } from './pinch-fill'
+import { installBackgroundFrames } from './background-frames'
 import { installHideOpenAppButton } from './open-app'
 
 try {
@@ -38,14 +41,15 @@ try {
   // and the guard has to have wrapped them by then.
   if (window.isAndroid) {
     guardMediaSessionHandlers()
-    // YouTube Music only: m.youtube.com already skips fine in the background.
+    // YTPremium, YouTube Music only: m.youtube.com already skips fine in the background.
     if (isYTMusic) {
       installBackgroundFrames()
     }
   }
 
   window.NouTube = initNouTube()
-  if ((window as any).NouTubeAndroidAdRequests) installNoAdWatchLinks()
+  installIOSFullscreen()
+  if ((window as any).NouTubeNoAdRequests) installNoAdWatchLinks()
   ;(window.NouTube as any).setMuted = setMuted
   ;(window.NouTube as any).setNativeMini = setNativeMini
   ;(window.NouTube as any).navigateWatch = navigateWatch
@@ -101,6 +105,7 @@ async function initObserver() {
   installBlocklistFilter()
   installDislikeCount()
   installDoubleTapGestures()
+  installPlayerGestures()
   installFullscreenControls()
   installPinchToFill()
   installCommentTranslateButtons()

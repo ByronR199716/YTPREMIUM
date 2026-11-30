@@ -16,6 +16,8 @@ declare class NouTubeViewModule extends NativeModule {
     proxyType?: 'http' | 'socks'
     proxyHost?: string
     proxyPort?: string
+    proxyUsername?: string
+    proxyPassword?: string
     showMediaNotificationPrevButton?: boolean
     showMediaNotificationNextButton?: boolean
     showMediaNotificationRewindButton?: boolean
@@ -24,6 +26,8 @@ declare class NouTubeViewModule extends NativeModule {
     showMediaNotificationCloseButton?: boolean
     playbackRate?: number
     blockAds?: boolean
+    forceLandscape?: boolean
+    discordPresence?: boolean
   }): void
   extractTakeoutCsvFiles(uri: string): Promise<Array<{ name: string; uri: string }>>
   setSleepTimer(durationMs: number): Promise<void>
@@ -57,8 +61,20 @@ declare class NouTubeViewModule extends NativeModule {
   openInstallPermissionSettings(): void
   installAppUpdate(): void
   cleanupAppUpdate(): void
+  /* YTPremium: arranque limpio de la versión nueva (solo Android, lib/clean-start.ts). */
+  clearLegacyData?(): Promise<boolean>
   translateText(text: string, targetLanguage: string): Promise<{ text: string; sourceLanguage?: string }>
   getTranslationSupportedLanguages(): string[]
+  /* Opens the Discord login and resolves once it is closed. */
+  discordLogin(): Promise<{ loggedIn: boolean }>
+  discordLogout(): void
+  getDiscordStatus(): { loggedIn: boolean }
+  /* Android only: notifications without expo-notifications, which the F-Droid
+   * build lacks. A tap emits `feedNotificationOpened`. */
+  areNotificationsEnabled?(): boolean
+  requestNotificationPermission?(): Promise<boolean>
+  postNotification?(channelId: string, channelName: string, id: number, title: string, body: string): boolean
+  takeFeedNotificationLaunch?(): boolean
 }
 
 export default requireNativeModule<NouTubeViewModule>('NouTubeView')

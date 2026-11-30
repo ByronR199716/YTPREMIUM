@@ -3,23 +3,11 @@ name: Compilar Windows (YTPremium PC)
 # Instalador de Windows de YTPremium (carpeta desktop/, basada en NouTube Desktop).
 # Se ejecuta al subir cambios que afectan a la versión de escritorio, o a mano
 # desde la pestaña "Actions" (botón Run workflow).
+# PAUSADO (2026-11-30): la base nueva (NouTube 0.7.11) todavía no tiene los cambios
+# de YTPremium para PC (acceso, marca, inicio de sesión de Google, FFmpeg...).
+# Solo se puede ejecutar a mano hasta que se haga la PC sobre la base nueva.
 on:
   workflow_dispatch:
-  push:
-    branches: [ 'main' ]
-    paths:
-      - 'desktop/**'
-      - 'components/**'
-      - 'lib/**'
-      - 'states/**'
-      - 'content/**'
-      - 'locales/**'
-      - 'assets/**'
-      - 'modules/nou-tube-view/src/**'
-      - 'package.json'
-      - 'bun.lock'
-      - '.github/workflows/desktop.yml'
-      - '!**.md'
 
 permissions:
   contents: write

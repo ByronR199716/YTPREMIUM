@@ -6,6 +6,7 @@ import { access$, checkAccess, formatCode, submitCode } from '@/lib/access/contr
 import { AccessConfig } from '@/lib/access/config'
 import { AppUpdatePrompt } from './AppUpdatePrompt'
 import { PostUpdateNotice } from './PostUpdateNotice'
+import { finishCleanStart, isCleanStartPending } from '@/lib/clean-start'
 
 const REDEEM_COLOR = '#7C4DFF'
 const LOGO_RED = '#d91e2e'
@@ -29,6 +30,13 @@ export const LogoMark: React.FC<{ size?: number }> = ({ size = 96 }) => (
  */
 export const AccessGate: React.FC<React.PropsWithChildren> = ({ children }) => {
   const status = useValue(access$.status)
+  // YTPremium: la limpieza única de la versión nueva termina antes de abrir YouTube.
+  const [cleaning, setCleaning] = useState(isCleanStartPending)
+
+  useEffect(() => {
+    if (!cleaning) return
+    void finishCleanStart().finally(() => setCleaning(false))
+  }, [cleaning])
 
   useEffect(() => {
     void checkAccess()
@@ -42,7 +50,7 @@ export const AccessGate: React.FC<React.PropsWithChildren> = ({ children }) => {
     }
   }, [])
 
-  if (status === 'unlocked') {
+  if (status === 'unlocked' && !cleaning) {
     return (
       <>
         {children}
@@ -51,7 +59,7 @@ export const AccessGate: React.FC<React.PropsWithChildren> = ({ children }) => {
       </>
     )
   }
-  if (status === 'checking') {
+  if (status === 'checking' || (status === 'unlocked' && cleaning)) {
     return (
       <View className="flex-1 items-center justify-center bg-zinc-950" style={FULL}>
         <LogoMark size={88} />

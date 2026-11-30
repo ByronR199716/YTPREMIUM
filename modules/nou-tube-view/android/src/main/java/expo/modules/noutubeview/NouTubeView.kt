@@ -18,7 +18,11 @@ import android.os.Looper
 import android.os.Message
 import android.media.AudioManager
 import android.provider.Settings
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.style.ImageSpan
 import android.util.AttributeSet
+import android.util.TypedValue
 import android.view.ContextMenu
 import android.view.Menu
 import android.view.GestureDetector
@@ -57,6 +61,8 @@ import java.io.ByteArrayInputStream
 import java.net.URI
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import org.json.JSONObject
+import org.json.JSONTokener
 import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.CoroutineScope
@@ -435,6 +441,19 @@ class NouTubeView(context: Context, appContext: AppContext) : ExpoView(context, 
   }
 
   private fun emitLinkAction(type: String, url: String, title: String? = null) {
+    // WebView's focused-link title may be the thumbnail's duration/LIVE badge.
+    // Prefer the matching card's heading, even when that title is non-empty.
+    webView.evaluateJavascript("window.NouTube?.getVideoLinkTitle?.(${JSONObject.quote(url)})") { result ->
+      val cardTitle = runCatching { JSONTokener(result).nextValue() as? String }.getOrNull()
+      if (!cardTitle.isNullOrBlank()) {
+        emit(type, mapOf("title" to cardTitle, "url" to url))
+      } else {
+        emitFocusedLinkAction(type, url, title)
+      }
+    }
+  }
+
+  private fun emitFocusedLinkAction(type: String, url: String, title: String?) {
     if (title != null) {
       emit(type, mapOf("title" to title, "url" to url))
       return
@@ -455,23 +474,41 @@ class NouTubeView(context: Context, appContext: AppContext) : ExpoView(context, 
     webView.requestFocusNodeHref(message)
   }
 
+  private fun linkMenuLabel(label: String, icon: Int): CharSequence {
+    // Android's context-menu dialog ignores MenuItem icons. An inline drawable
+    // keeps the icon visible without replacing the system menu or its behavior.
+    val drawable = androidx.appcompat.content.res.AppCompatResources.getDrawable(context, icon)?.mutate()
+      ?: return label
+    val color = TypedValue()
+    context.theme.resolveAttribute(android.R.attr.textColorPrimary, color, true)
+    val tint = if (color.resourceId != 0) {
+      androidx.core.content.ContextCompat.getColorStateList(context, color.resourceId)?.defaultColor ?: Color.BLACK
+    } else color.data
+    drawable.setTint(tint)
+    val size = (24 * resources.displayMetrics.density).toInt()
+    drawable.setBounds(0, 0, size, size)
+    return SpannableString("   $label").apply {
+      setSpan(ImageSpan(drawable, ImageSpan.ALIGN_BOTTOM), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+    }
+  }
+
   private fun addLinkContextMenuItems(menu: ContextMenu, activity: Activity, url: String, title: String? = null) {
     if (isYouTubeVideoUrl(url)) {
-      menu.add("Download").setOnMenuItemClickListener {
+      menu.add(linkMenuLabel("Download", R.drawable.link_download)).setOnMenuItemClickListener {
         emit("download", mapOf("url" to url))
         true
       }
-      menu.add("Star").setOnMenuItemClickListener {
+      menu.add(linkMenuLabel("Star", R.drawable.link_star)).setOnMenuItemClickListener {
         emitLinkAction("star", url, title)
         true
       }
-      menu.add("Add to queue").setOnMenuItemClickListener {
+      menu.add(linkMenuLabel("Add to queue", R.drawable.link_queue)).setOnMenuItemClickListener {
         emitLinkAction("add-queue", url, title)
         true
       }
     }
 
-    menu.add("Copy link").setOnMenuItemClickListener {
+    menu.add(linkMenuLabel("Copy link", R.drawable.link_copy)).setOnMenuItemClickListener {
       val clipboardManager = activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
       val clipData = ClipData.newPlainText("link", url)
       clipboardManager.setPrimaryClip(clipData)
@@ -705,6 +742,7 @@ class NouTubeView(context: Context, appContext: AppContext) : ExpoView(context, 
 
         override fun onHideCustomView() {
           fullscreenOrientation.exit()
+          nouOrientationPolicy.exitFullscreen(this@NouTubeView)
           if (::orientationListener.isInitialized) orientationListener.disable()
           val fullscreenView = customView
           fullscreenView?.setKeepScreenOn(false)
@@ -721,7 +759,7 @@ class NouTubeView(context: Context, appContext: AppContext) : ExpoView(context, 
           window.attributes = window.attributes.apply {
             screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
           }
-          activity.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_USER)
+          activity.requestedOrientation = nouOrientationPolicy.orientationFor()
 
           val controller = WindowCompat.getInsetsController(window, window.decorView)
           controller.show(WindowInsetsCompat.Type.systemBars())
@@ -944,11 +982,13 @@ class NouTubeView(context: Context, appContext: AppContext) : ExpoView(context, 
   }
 
   private fun applyFullscreenOrientation(activity: Activity, orientation: Int) {
-    activity.requestedOrientation = orientation
+    nouOrientationPolicy.fullscreen(this) { fullscreenOrientation.reapply() }
+    activity.requestedOrientation = nouOrientationPolicy.orientationFor(orientation)
     // initService can run before Expo has an activity. Fullscreen orientation
     // still works then; only the optional sensor listener is unavailable.
     if (!::orientationListener.isInitialized) return
-    if (orientation == ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE &&
+    if (!nouOrientationPolicy.forceLandscape &&
+      orientation == ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE &&
       Settings.System.getInt(activity.contentResolver, Settings.System.ACCELEROMETER_ROTATION, 0) == 1
     ) {
       orientationListener.enable()
@@ -972,6 +1012,7 @@ class NouTubeView(context: Context, appContext: AppContext) : ExpoView(context, 
     if (trackedActivity === activity) return
     stopWindowTracking()
     trackedActivity = activity
+    nouOrientationPolicy.reapplyForced { activity.requestedOrientation = it }
     fullscreenOrientation.onMultiWindowModeChanged(activity.isInMultiWindowMode)
     (activity as? OnMultiWindowModeChangedProvider)?.addOnMultiWindowModeChangedListener(multiWindowListener)
     windowLayoutJob = CoroutineScope(Dispatchers.Main.immediate).launch {
@@ -1057,7 +1098,8 @@ class NouTubeView(context: Context, appContext: AppContext) : ExpoView(context, 
 
   fun onOrientationChanged(orientation: Int) {
     val activity = currentActivity
-    if (activity?.getRequestedOrientation() == ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE &&
+    if (!nouOrientationPolicy.forceLandscape &&
+      activity?.getRequestedOrientation() == ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE &&
       (orientation in 70..110 || orientation in 250..290)
     ) {
       activity?.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_USER)
@@ -1086,6 +1128,7 @@ class NouTubeView(context: Context, appContext: AppContext) : ExpoView(context, 
   fun destroyService() {
     stopWindowTracking()
     fullscreenOrientation.exit()
+    nouOrientationPolicy.exitFullscreen(this)
     if (::orientationListener.isInitialized) orientationListener.disable()
     retryHandler.removeCallbacksAndMessages(null)
     if (mediaSessionOwner === this) {
