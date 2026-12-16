@@ -1,0 +1,93 @@
+name: Compilar Windows de PRUEBA (YTPremium PC)
+
+# Instalador de PRUEBA: se ejecuta al subir cambios a la rama `prueba-pc`.
+# No toca el release fijo "pc" ni crea pc-build-N, así que los clientes no lo reciben.
+on:
+  workflow_dispatch:
+  push:
+    branches: [ 'prueba-pc' ]
+    paths: [ 'desktop/**', '.github/workflows/prueba-pc.yml' ]
+
+permissions:
+  contents: write
+  actions: read
+
+concurrency:
+  group: build-desktop-prueba
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Compilar instalador y publicar
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: oven-sh/setup-bun@v2
+
+      - name: Versión de esta compilación
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Mismo número que la última oficial de PC: se instala encima y no sale aviso de actualización.
+          N=$(gh api "repos/${{ github.repository }}/actions/workflows/desktop.yml/runs?status=success&per_page=1" --jq '.workflow_runs[0].run_number')
+          case "$N" in ''|*[!0-9]*) echo "::error::No se pudo leer la última versión oficial"; exit 1;; esac
+          VERSION="1.0.$N"
+          node -e "const f='desktop/package.json';const p=require('./'+f);p.version='$VERSION';require('fs').writeFileSync(f,JSON.stringify(p,null,2)+'\n')"
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+
+      - name: Instalar dependencias
+        run: |
+          bun link
+          bun install --frozen-lockfile
+          bun bundle:es
+
+      - name: Compilar la ventanita de inicio de sesión (WebView2)
+        run: |
+          dotnet build desktop/login-helper -c Release
+          # Autotest en este Windows: abre WebView2 y lee una cookie de prueba.
+          timeout 120 desktop/login-helper/bin/YTPremiumLogin.exe --selftest "$RUNNER_TEMP/login-prueba" > selftest.json
+          grep -q '"status":"ok"' selftest.json || { cat selftest.json; exit 1; }
+          echo "Autotest de la ventanita: correcto"
+
+      - name: Compilar instalador (.exe)
+        working-directory: desktop
+        env:
+          # Sin certificado de firma de código: Windows SmartScreen avisará la primera vez.
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: |
+          npx electron-vite build
+          npx electron-builder --win --publish never
+
+      - name: Preparar archivos
+        run: |
+          mkdir -p salida
+          SRC=$(ls desktop/dist/*-Setup.exe | head -n 1)
+          cp "$SRC" "salida/YTPremium-$VERSION-Setup.exe"
+          cp "$SRC" "salida/YTPremium-Setup.exe"
+          ls -la salida
+
+      - name: Guardar instalador en esta ejecución
+        uses: actions/upload-artifact@v4
+        with:
+          name: YTPremium-Windows-prueba
+          path: salida/YTPremium-${{ env.VERSION }}-Setup.exe
+
+      - name: Publicar instalador de prueba (NO es la versión oficial)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: prueba-pc-${{ github.run_number }}
+          target_commitish: ${{ github.sha }}
+          name: PRUEBA YTPremium PC ${{ env.VERSION }} (${{ github.run_number }})
+          prerelease: true
+          make_latest: false
+          body: |
+            Instalador de PRUEBA (rama `prueba-pc`). Solo para probar en una PC propia, no para clientes.
+          files: salida/YTPremium-${{ env.VERSION }}-Setup.exe

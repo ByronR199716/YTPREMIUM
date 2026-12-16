@@ -56,6 +56,14 @@ jobs:
           bun install --frozen-lockfile
           bun bundle:es
 
+      - name: Compilar la ventanita de inicio de sesión (WebView2)
+        run: |
+          dotnet build desktop/login-helper -c Release
+          # Autotest en este Windows: abre WebView2 y lee una cookie de prueba.
+          timeout 120 desktop/login-helper/bin/YTPremiumLogin.exe --selftest "$RUNNER_TEMP/login-prueba" > selftest.json
+          grep -q '"status":"ok"' selftest.json || { cat selftest.json; exit 1; }
+          echo "Autotest de la ventanita: correcto"
+
       - name: Compilar instalador (.exe)
         working-directory: desktop
         env:

@@ -1,6 +1,7 @@
 import { BrowserWindow, session, webContents } from 'electron'
 import { toggleInterception } from './intercept'
 import { mainWindow } from './main-window'
+import { cancelNativeLogin, nativeLoginAvailable, nativeLoginOpen, openNativeLogin } from './native-login'
 
 // Google blocks sign-in from embedded Chromium but not from Firefox. The
 // window is Firefox from its first request to its last, so Google never sees
@@ -19,6 +20,7 @@ let loginWindow: BrowserWindow | null = null
 let reloadTabsOnClose = true
 
 export function closeLoginWindow({ reloadTabs = true } = {}) {
+  cancelNativeLogin()
   if (loginWindow && !loginWindow.isDestroyed()) {
     reloadTabsOnClose = reloadTabs
     loginWindow.close()
@@ -66,7 +68,19 @@ function reloadYouTubeTabs() {
   }
 }
 
+// En Windows se usa primero la ventanita WebView2 (native-login.ts). La de abajo,
+// dentro de Electron, queda de respaldo (y para Linux/macOS).
 export async function openLoginWindow(url = DEFAULT_SIGN_IN_URL) {
+  if (nativeLoginOpen()) return
+  if (nativeLoginAvailable() && !(loginWindow && !loginWindow.isDestroyed())) {
+    const outcome = await openNativeLogin(url)
+    if (outcome === 'signed-in') reloadYouTubeTabs()
+    if (outcome !== 'fallback') return
+  }
+  await openEmbeddedLoginWindow(url)
+}
+
+async function openEmbeddedLoginWindow(url: string) {
   if (loginWindow && !loginWindow.isDestroyed()) {
     loginWindow.focus()
     return

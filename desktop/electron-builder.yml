@@ -12,11 +12,18 @@ files:
   - '!{.env,.env.*,.npmrc,pnpm-lock.yaml}'
   - '!{tsconfig.json,tsconfig.node.json,tsconfig.web.json}'
   - '!changelogs/*'
+  - '!login-helper/*'
+  - '!login-helper/**/*'
 asarUnpack:
   - resources/**
 win:
   executableName: YTPremium
   icon: build/icon.ico
+  # Ventanita de inicio de sesión de Google (se compila antes con `dotnet build`).
+  extraResources:
+    - from: login-helper/bin
+      to: login-helper
+      filter: ['**/*', '!**/*.xml', '!**/*.pdb', '!runtimes/**']
   target:
     - target: nsis
       arch: [x64]
