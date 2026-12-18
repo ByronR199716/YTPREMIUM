@@ -305,6 +305,45 @@ class NouTubeViewModule : Module() {
       context.startActivity(intent)
     }
 
+    // ---- YTPremium: "Mis descargas" (ver NouOffline.kt) ----
+
+    AsyncFunction("offlinePrepare") Coroutine { uri: String, thumbUrls: List<String>, key: String ->
+      val ctx = appContext.reactContext?.applicationContext ?: throw Exception("Application context is unavailable")
+      return@Coroutine kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        NouOffline.prepare(ctx, uri, thumbUrls, key)
+      }
+    }
+
+    AsyncFunction("offlineExists") Coroutine { uris: List<String> ->
+      val ctx = appContext.reactContext?.applicationContext ?: throw Exception("Application context is unavailable")
+      return@Coroutine kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        uris.associateWith { NouOffline.exists(ctx, it) }
+      }
+    }
+
+    AsyncFunction("offlineListOwn") Coroutine { ->
+      val ctx = appContext.reactContext?.applicationContext ?: throw Exception("Application context is unavailable")
+      return@Coroutine kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        NouOffline.listOwn(ctx)
+      }
+    }
+
+    AsyncFunction("offlineDelete") Coroutine { uri: String, key: String ->
+      val ctx = appContext.reactContext?.applicationContext ?: throw Exception("Application context is unavailable")
+      return@Coroutine kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        NouOffline.delete(ctx, uri, key)
+      }
+    }
+
+    Function("offlinePositions") {
+      appContext.reactContext?.applicationContext?.let { NouOffline.positions(it) } ?: emptyMap<String, Any>()
+    }
+
+    Function("offlinePlay") { itemsJson: String, index: Int, errorText: String ->
+      val ctx = appContext.currentActivity ?: appContext.reactContext ?: throw Exception("Application context is unavailable")
+      NouOfflinePlayerActivity.start(ctx, itemsJson, index, errorText)
+    }
+
     AsyncFunction("getDownloadsPath") {
       android.os.Environment.DIRECTORY_DOWNLOADS
     }

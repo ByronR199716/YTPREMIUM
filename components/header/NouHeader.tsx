@@ -34,6 +34,8 @@ import { useActivePageUrl } from '@/lib/hooks/useActivePageUrl'
 import { toggleDesktopMode, useDesktopMode } from '@/lib/hooks/useDesktopMode'
 import { handleSplitBack } from '@/lib/split-view'
 import { togglePictureInPicture } from '@/lib/picture-in-picture'
+import { offlineSupported } from '@/lib/offline'
+import { offlineUi$ } from '@/states/offline'
 import { useTwColor } from '@/lib/theme'
 
 const getTabLabel = (tab: { title?: string; pageUrl?: string; url?: string }) => {
@@ -488,6 +490,17 @@ export const NouHeader: React.FC<{ getNoutube: () => any }> = ({ getNoutube }) =
             isWeb ? <MaterialButton color={headerControlColor} name="more-vert" /> : isIos ? 'ellipsis' : 'filled.MoreVert'
           }
           items={[
+            ...(offlineSupported
+              ? [
+                  {
+                    label: t('offline.title'),
+                    description: t('offline.menuDescription'),
+                    icon: <MaterialIcons name="offline-pin" size={18} color="#ff0033" />,
+                    systemImage: 'arrow.down.circle',
+                    handler: () => offlineUi$.open.set(true),
+                  },
+                ]
+              : []),
             {
               label: isYTMusic ? 'YouTube' : 'YouTube Music',
               icon: <MaterialIcons name={isYTMusic ? 'video-library' : 'library-music'} size={18} color={headerControlColor} />,

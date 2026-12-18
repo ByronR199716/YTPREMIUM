@@ -20,6 +20,8 @@ import { SleepTimerModal } from '../modal/SleepTimerModal'
 import { PlaybackSpeedModal } from '../modal/PlaybackSpeedModal'
 import { PlaybackQualityModal } from '../modal/PlaybackQualityModal'
 import { ToolsModal } from '../modal/ToolsModal'
+import { OfflineModal } from '../modal/OfflineModal'
+import { offlineSupported } from '@/lib/offline'
 import { ShareModal } from '../modal/ShareModal'
 import { useLocales } from 'expo-localization'
 import { changeLanguage, t as i18nextT } from 'i18next'
@@ -111,6 +113,7 @@ export const MainPage: React.FC<{ contentJs: string }> = ({ contentJs }) => {
           <PlaybackSpeedModal />
           <PlaybackQualityModal />
           <ToolsModal />
+          {nIf(offlineSupported, <OfflineModal />)}
           <ShareModal />
           {nIf(!isWeb, <TranslationCard />)}
           <UndoToast />

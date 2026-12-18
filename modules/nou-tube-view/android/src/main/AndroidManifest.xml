@@ -9,6 +9,13 @@
   <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
   <application>
+    <!-- YTPremium: reproductor de "Mis descargas" -->
+    <activity
+      android:name=".NouOfflinePlayerActivity"
+      android:exported="false"
+      android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode"
+      android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen" />
+
     <service
       android:name=".NouService"
       android:exported="false"

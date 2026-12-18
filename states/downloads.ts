@@ -10,6 +10,8 @@ export interface DownloadState {
   progressLine: string
   errorMsg: string
   savedPath: string
+  /** YTPremium: canal, para "Mis descargas". */
+  channel?: string
 }
 
 export const downloads$ = observable<Record<string, DownloadState>>({})

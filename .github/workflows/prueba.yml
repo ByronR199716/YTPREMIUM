@@ -6,7 +6,7 @@ name: Compilar APK de PRUEBA (YTPremium)
 on:
   workflow_dispatch:
   push:
-    branches: [ 'prueba' ]
+    branches: [ 'prueba', 'prueba-descargas' ]
     paths-ignore:
       - '**.md'
       - 'desktop/**'
