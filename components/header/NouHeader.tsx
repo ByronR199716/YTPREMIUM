@@ -75,6 +75,32 @@ const TabFavicon: React.FC<{ tab: Tab; color: string }> = ({ tab, color }) => {
   )
 }
 
+/** YTPremium: botón con texto en la barra ("Mis descargas", "YT Music"). */
+const ToolbarPill = ({
+  icon,
+  label,
+  color,
+  textColor = 'white',
+  onPress,
+}: {
+  icon: React.ComponentProps<typeof MaterialIcons>['name']
+  label: string
+  color: string
+  textColor?: string
+  onPress: () => void
+}) => (
+  <Pressable
+    onPress={onPress}
+    className="my-1 mx-0.5 flex-row items-center gap-1 self-center rounded-full px-3 py-1.5 active:opacity-75"
+    style={{ backgroundColor: color }}
+  >
+    <MaterialIcons name={icon} size={16} color={textColor} />
+    <NouText className="text-xs font-bold" style={{ color: textColor }} numberOfLines={1}>
+      {label}
+    </NouText>
+  </Pressable>
+)
+
 export const NouHeader: React.FC<{ getNoutube: () => any }> = ({ getNoutube }) => {
   const tw = useTwColor()
   const autoHideHeader = useValue(settings$.autoHideHeader)
@@ -89,6 +115,7 @@ export const NouHeader: React.FC<{ getNoutube: () => any }> = ({ getNoutube }) =
   const showHomeButtonInHeader = useValue(settings$.showHomeButtonInHeader)
   const showHistoryButtonInHeader = useValue(settings$.showHistoryButtonInHeader)
   const showReloadButtonInHeader = useValue(settings$.showReloadButtonInHeader)
+  const online = useValue(offlineUi$.online)
   const showPlaybackSpeedControl = useValue(settings$.showPlaybackSpeedControl)
   const showPlaybackQualityControl = useValue(settings$.showPlaybackQualityControl)
   const showSleepTimerButtonInHeader = useValue(settings$.showSleepTimerButtonInHeader)
@@ -230,6 +257,8 @@ export const NouHeader: React.FC<{ getNoutube: () => any }> = ({ getNoutube }) =
     Number(!isWeb && showForwardButtonInHeader) +
     Number(showReloadButtonInHeader) +
     Number(showHistoryButtonInHeader) +
+    Number(offlineSupported && online !== false) * 2 +
+    Number(!isWeb) * 2 +
     Number(isWeb) * 2
   const trailingToolbarItemCount =
     1 +
@@ -292,9 +321,37 @@ export const NouHeader: React.FC<{ getNoutube: () => any }> = ({ getNoutube }) =
             !isYTMusic && feedsEnabled,
             <MaterialButton color={headerControlColor} name="rss-feed" onPress={() => ui$.feedModalOpen.set(true)} />,
           )}
-          {nIf(!isWeb && showBackButtonInHeader, <MaterialButton color={headerControlColor} name="arrow-back" onPress={goBack} />)}
-          {nIf(!isWeb && showForwardButtonInHeader, <MaterialButton color={headerControlColor} name="arrow-forward" onPress={goForward} />)}
-          {nIf(!isWeb && showReloadButtonInHeader, <MaterialButton color={headerControlColor} name="refresh" onPress={reloadPage} />)}
+          {nIf(
+            !isWeb && showBackButtonInHeader,
+            <MaterialButton color={headerControlColor} name="arrow-back" onPress={goBack} />,
+          )}
+          {nIf(
+            !isWeb && showForwardButtonInHeader,
+            <MaterialButton color={headerControlColor} name="arrow-forward" onPress={goForward} />,
+          )}
+          {nIf(
+            !isWeb && showReloadButtonInHeader,
+            <MaterialButton color={headerControlColor} name="refresh" onPress={reloadPage} />,
+          )}
+          {nIf(
+            offlineSupported && online !== false,
+            <ToolbarPill
+              icon="offline-pin"
+              label={t('offline.title')}
+              color="#ff0033"
+              onPress={() => offlineUi$.open.set(true)}
+            />,
+          )}
+          {nIf(
+            !isWeb,
+            <ToolbarPill
+              icon={isYTMusic ? 'smart-display' : 'library-music'}
+              label={isYTMusic ? 'YouTube' : 'YT Music'}
+              color={isDark ? '#3f3f46' : '#e4e4e7'}
+              textColor={isDark ? '#fafafa' : '#18181b'}
+              onPress={onToggleHome}
+            />,
+          )}
           {nIf(showHomeButtonInHeader, <MaterialButton color={headerControlColor} name="home" onPress={onOpenHome} />)}
           {nIf(
             showHistoryButtonInHeader,
@@ -316,7 +373,10 @@ export const NouHeader: React.FC<{ getNoutube: () => any }> = ({ getNoutube }) =
                 disabled={!canGoForward}
                 onPress={goForward}
               />
-              {nIf(showReloadButtonInHeader, <MaterialButton color={headerControlColor} name="refresh" onPress={reloadPage} />)}
+              {nIf(
+                showReloadButtonInHeader,
+                <MaterialButton color={headerControlColor} name="refresh" onPress={reloadPage} />,
+              )}
             </>,
           )}
         </ScrollView>
@@ -352,35 +412,33 @@ export const NouHeader: React.FC<{ getNoutube: () => any }> = ({ getNoutube }) =
                       : []),
                   ]}
                 >
-                <div className="group relative shrink-0" title={getTabLabel(tab)}>
-                  <Pressable
-                    onPress={() => tabs$.setActiveTabIndex(index)}
-                    className={clsx(
-                      'h-9 w-9 items-center justify-center rounded-lg',
-                      active
-                        ? 'bg-white shadow-sm dark:bg-zinc-700'
-                        : 'hover:bg-zinc-200 dark:hover:bg-zinc-700/60',
-                    )}
-                  >
-                    {tab.isLoading ? (
-                      <ActivityIndicator size="small" color={headerControlColor} />
-                    ) : (
-                      <TabFavicon tab={tab} color={headerControlColor} />
-                    )}
-                  </Pressable>
-                  {tabs.length > 1 && (
-                    <div
-                      title={t('menus.close', 'Close')}
-                      className="absolute -right-1 -top-1 hidden h-4 w-4 items-center justify-center rounded-full bg-zinc-300 group-hover:flex dark:bg-zinc-600"
-                      onClick={(event) => {
-                        event.stopPropagation()
-                        tabs$.closeTab(index)
-                      }}
+                  <div className="group relative shrink-0" title={getTabLabel(tab)}>
+                    <Pressable
+                      onPress={() => tabs$.setActiveTabIndex(index)}
+                      className={clsx(
+                        'h-9 w-9 items-center justify-center rounded-lg',
+                        active ? 'bg-white shadow-sm dark:bg-zinc-700' : 'hover:bg-zinc-200 dark:hover:bg-zinc-700/60',
+                      )}
                     >
-                      <MaterialIcons name="close" size={10} color={headerControlColor} />
-                    </div>
-                  )}
-                </div>
+                      {tab.isLoading ? (
+                        <ActivityIndicator size="small" color={headerControlColor} />
+                      ) : (
+                        <TabFavicon tab={tab} color={headerControlColor} />
+                      )}
+                    </Pressable>
+                    {tabs.length > 1 && (
+                      <div
+                        title={t('menus.close', 'Close')}
+                        className="absolute -right-1 -top-1 hidden h-4 w-4 items-center justify-center rounded-full bg-zinc-300 group-hover:flex dark:bg-zinc-600"
+                        onClick={(event) => {
+                          event.stopPropagation()
+                          tabs$.closeTab(index)
+                        }}
+                      >
+                        <MaterialIcons name="close" size={10} color={headerControlColor} />
+                      </div>
+                    )}
+                  </div>
                 </TabContextMenu>
               )
             })}
@@ -397,10 +455,7 @@ export const NouHeader: React.FC<{ getNoutube: () => any }> = ({ getNoutube }) =
         {nIf(isWeb, <MaterialButton color={headerControlColor} name="add" onPress={() => tabs$.openTab()} />)}
         {nIf(
           showPlaybackSpeedControl,
-          <Pressable
-            onPress={() => ui$.playbackSpeedModalOpen.set(true)}
-            className={toolbarPillPressableClass()}
-          >
+          <Pressable onPress={() => ui$.playbackSpeedModalOpen.set(true)} className={toolbarPillPressableClass()}>
             <View className={toolbarPillLabelClass()}>
               <NouText className="text-xs font-medium">{playbackRateLabel}</NouText>
             </View>
@@ -408,10 +463,7 @@ export const NouHeader: React.FC<{ getNoutube: () => any }> = ({ getNoutube }) =
         )}
         {nIf(
           showPlaybackQualityControl,
-          <Pressable
-            onPress={() => ui$.playbackQualityModalOpen.set(true)}
-            className={toolbarPillPressableClass()}
-          >
+          <Pressable onPress={() => ui$.playbackQualityModalOpen.set(true)} className={toolbarPillPressableClass()}>
             <View className={toolbarPillLabelClass()}>
               <NouText className="text-xs font-medium">{playbackQualityLabel}</NouText>
             </View>
@@ -487,7 +539,13 @@ export const NouHeader: React.FC<{ getNoutube: () => any }> = ({ getNoutube }) =
         )}
         <NouMenu
           trigger={
-            isWeb ? <MaterialButton color={headerControlColor} name="more-vert" /> : isIos ? 'ellipsis' : 'filled.MoreVert'
+            isWeb ? (
+              <MaterialButton color={headerControlColor} name="more-vert" />
+            ) : isIos ? (
+              'ellipsis'
+            ) : (
+              'filled.MoreVert'
+            )
           }
           items={[
             ...(offlineSupported
@@ -501,12 +559,22 @@ export const NouHeader: React.FC<{ getNoutube: () => any }> = ({ getNoutube }) =
                   },
                 ]
               : []),
-            {
-              label: isYTMusic ? 'YouTube' : 'YouTube Music',
-              icon: <MaterialIcons name={isYTMusic ? 'video-library' : 'library-music'} size={18} color={headerControlColor} />,
-              systemImage: isYTMusic ? 'play.rectangle.stack' : 'music.note.house',
-              handler: onToggleHome,
-            },
+            ...(isWeb
+              ? [
+                  {
+                    label: isYTMusic ? 'YouTube' : 'YouTube Music',
+                    icon: (
+                      <MaterialIcons
+                        name={isYTMusic ? 'video-library' : 'library-music'}
+                        size={18}
+                        color={headerControlColor}
+                      />
+                    ),
+                    systemImage: isYTMusic ? 'play.rectangle.stack' : 'music.note.house',
+                    handler: onToggleHome,
+                  },
+                ]
+              : []),
             {
               label: t('modals.history'),
               icon: <MaterialIcons name="history" size={18} color={headerControlColor} />,
@@ -560,10 +628,7 @@ export const NouHeader: React.FC<{ getNoutube: () => any }> = ({ getNoutube }) =
                         )}
                       >
                         <NouText
-                          className={clsx(
-                            'text-[11px] font-medium',
-                            desktopMode ? 'text-indigo-200' : 'text-zinc-400',
-                          )}
+                          className={clsx('text-[11px] font-medium', desktopMode ? 'text-indigo-200' : 'text-zinc-400')}
                         >
                           {desktopMode ? t('menus.on') : t('menus.off')}
                         </NouText>

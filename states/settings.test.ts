@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test'
-import { getSettingsSnapshot, normalizeSettings, type SettingsSnapshot } from './settings'
+import { applyYtpToolbarDefaults, getSettingsSnapshot, normalizeSettings, type SettingsSnapshot } from './settings'
 
 const normalizePartialSettings = () => normalizeSettings<Partial<SettingsSnapshot>>({})
 
@@ -80,7 +80,12 @@ describe('YTPremium mobile defaults', () => {
   it('uses the owner-chosen defaults for a fresh install', () => {
     const s = getSettingsSnapshot({})
     expect(s.headerPosition).toBe('bottom')
-    expect(s.autoHideHeader).toBe(true)
+    expect(s.autoHideHeader).toBe(false)
+    expect(s.hideToolbarWhenScrolled).toBe(false)
+    expect(s.doubleTapToToggleHeader).toBe(true)
+    expect(s.showBackButtonInHeader).toBe(true)
+    expect(s.showForwardButtonInHeader).toBe(true)
+    expect(s.showReloadButtonInHeader).toBe(true)
     expect(s.showLibraryButtonInHeader).toBe(false)
     expect(s.showStarButtonInHeader).toBe(false)
     expect(s.feedsEnabled).toBe(false)
@@ -97,5 +102,36 @@ describe('YTPremium mobile defaults', () => {
     expect(s.headerPosition).toBe('top')
     expect(s.miniPlayer).toBe(false)
     expect(s.hideShorts).toBe(true)
+  })
+})
+
+describe('YTPremium toolbar defaults (2026-12-19)', () => {
+  it('applies them once to an existing install', () => {
+    const old = {
+      headerPosition: 'top',
+      autoHideHeader: true,
+      hideToolbarWhenScrolled: true,
+      doubleTapToToggleHeader: false,
+      showBackButtonInHeader: false,
+      showForwardButtonInHeader: false,
+      showReloadButtonInHeader: false,
+      miniPlayer: false,
+    } as const
+    const s = applyYtpToolbarDefaults({ ...old }) as Record<string, unknown>
+    expect(s.headerPosition).toBe('bottom')
+    expect(s.autoHideHeader).toBe(false)
+    expect(s.hideToolbarWhenScrolled).toBe(false)
+    expect(s.doubleTapToToggleHeader).toBe(true)
+    expect(s.showBackButtonInHeader).toBe(true)
+    expect(s.showForwardButtonInHeader).toBe(true)
+    expect(s.showReloadButtonInHeader).toBe(true)
+    expect(s.miniPlayer).toBe(false)
+    expect(s.ytpToolbarDefaults2026).toBe(true)
+  })
+
+  it('respects later changes', () => {
+    const s = applyYtpToolbarDefaults({ ytpToolbarDefaults2026: true, headerPosition: 'top', autoHideHeader: true })
+    expect(s?.headerPosition).toBe('top')
+    expect(s?.autoHideHeader).toBe(true)
   })
 })
