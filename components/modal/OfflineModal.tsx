@@ -62,6 +62,7 @@ const Hero = ({
   onPlayAll: () => void
   onClose: () => void
 }) => {
+  const online = useValue(offlineUi$.online)
   const available = items.filter((x) => !x.missing)
   const videos = available.filter((x) => x.kind === 'video').length
   const audios = available.length - videos
@@ -79,8 +80,10 @@ const Hero = ({
             <MaterialIcons name="arrow-back" size={22} color="white" />
           </Pressable>
           <View className="flex-row items-center gap-1 rounded-full bg-black/25 px-3 py-1">
-            <MaterialIcons name="wifi-off" size={14} color="white" />
-            <NouText className="text-xs font-semibold text-white">{t('offline.noInternetBadge')}</NouText>
+            <MaterialIcons name={online === false ? 'wifi-off' : 'offline-pin'} size={14} color="white" />
+            <NouText className="text-xs font-semibold text-white">
+              {online === false ? t('offline.noInternetBadge') : t('offline.availableOfflineBadge')}
+            </NouText>
           </View>
         </View>
         <View className="flex-row items-center gap-4">
@@ -349,6 +352,7 @@ const OfflineScreen = ({ onClose }: { onClose: () => void }) => {
   const [filter, setFilter] = useState<Filter>('all')
   const positions = useValue(offline$.positions)
   const playing = useValue(offlineUi$.playing)
+  const reconnected = useValue(offlineUi$.reconnected)
   const [selected, setSelected] = useState<OfflineVideo | null>(null)
   const { width: screenWidth } = useWindowDimensions()
   const cardWidth = Math.min(screenWidth, 720) - 32
@@ -414,6 +418,19 @@ const OfflineScreen = ({ onClose }: { onClose: () => void }) => {
           contentContainerStyle={{ paddingBottom: 32, alignItems: 'stretch' }}
           ListHeaderComponent={
             <View>
+              {nIf(
+                reconnected,
+                <View className="mx-4 mb-3 mt-1 flex-row items-center gap-3 rounded-2xl bg-emerald-600 px-4 py-3">
+                  <MaterialIcons name="wifi" size={22} color="white" />
+                  <NouText className="flex-1 text-sm font-semibold text-white">{t('offline.reconnected')}</NouText>
+                  <Pressable
+                    onPress={onClose}
+                    className="rounded-full bg-white px-3 py-1.5 active:bg-zinc-200"
+                  >
+                    <NouText className="text-xs font-bold text-emerald-700">{t('offline.backToYoutube')}</NouText>
+                  </Pressable>
+                </View>,
+              )}
               <Hero items={items} onClose={onClose} onPlayAll={() => playOffline(visible, 0)} />
               {nIf(hasBothKinds, <FilterChips value={filter} onChange={setFilter} />)}
               {nIf(
@@ -478,5 +495,12 @@ const OfflineScreen = ({ onClose }: { onClose: () => void }) => {
 export const OfflineModal = () => {
   const open = useValue(offlineUi$.open)
   if (!open) return null
-  return <OfflineScreen onClose={() => offlineUi$.open.set(false)} />
+  return (
+    <OfflineScreen
+      onClose={() => {
+        offlineUi$.reconnected.set(false)
+        offlineUi$.open.set(false)
+      }}
+    />
+  )
 }

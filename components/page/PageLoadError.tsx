@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react'
 import { Pressable, View } from 'react-native'
 import MaterialIcons from '@react-native-vector-icons/material-icons'
 import { useValue } from '@legendapp/state/react'
@@ -6,7 +7,7 @@ import { NouText } from '../NouText'
 import { NouButton } from '../button/NouButton'
 import { nIf } from '@/lib/utils'
 import { isOfflineError } from '@/lib/offline-utils'
-import { offlineSupported } from '@/lib/offline'
+import { autoOpenOffline, offlineSupported } from '@/lib/offline'
 import { offline$, offlineUi$ } from '@/states/offline'
 
 /**
@@ -19,6 +20,20 @@ export const PageLoadError = ({ description, onRetry }: { description?: string; 
   const items = useValue(offline$.items)
   const offline = isOfflineError(description)
   const available = offlineSupported ? items.filter((x) => !x.missing).length : 0
+  const online = useValue(offlineUi$.online)
+  const reconnectCount = useValue(offlineUi$.reconnectCount)
+  const firstReconnect = useRef(reconnectCount)
+
+  // Sin internet: en vez de quedarse en el error, abrir "Mis descargas" (una vez por racha).
+  useEffect(() => {
+    if (offline || online === false) autoOpenOffline()
+  }, [offline, online])
+
+  // Volvió el internet: recargar la página que falló.
+  useEffect(() => {
+    if (reconnectCount !== firstReconnect.current) onRetry()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [reconnectCount])
 
   return (
     <View className="absolute inset-0 items-center justify-center gap-4 px-8 bg-white dark:bg-zinc-900">

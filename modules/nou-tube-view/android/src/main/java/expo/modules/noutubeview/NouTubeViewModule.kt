@@ -328,6 +328,19 @@ class NouTubeViewModule : Module() {
       }
     }
 
+    // true: hay internet comprobado; false: sin internet; null: no se sabe (no hacer nada).
+    Function("isOnline") {
+      val ctx = appContext.reactContext?.applicationContext ?: return@Function null
+      try {
+        val cm = ctx.getSystemService(android.content.Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
+        val caps = cm.activeNetwork?.let { cm.getNetworkCapabilities(it) } ?: return@Function false
+        caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+          caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+      } catch (_: Throwable) {
+        null
+      }
+    }
+
     AsyncFunction("offlineDelete") Coroutine { uri: String, key: String ->
       val ctx = appContext.reactContext?.applicationContext ?: throw Exception("Application context is unavailable")
       return@Coroutine kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {

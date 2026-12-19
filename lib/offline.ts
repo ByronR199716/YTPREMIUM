@@ -21,6 +21,7 @@ type OfflineNative = {
   offlineExists?: (typeof NouTubeViewModule)['offlineExists']
   offlineListOwn?: (typeof NouTubeViewModule)['offlineListOwn']
   offlineDelete?: (typeof NouTubeViewModule)['offlineDelete']
+  isOnline?: (typeof NouTubeViewModule)['isOnline']
 }
 
 const native = (isAndroid ? NouTubeViewModule : {}) as OfflineNative
@@ -199,4 +200,44 @@ export function playOffline(list: OfflineVideo[], index: number) {
     ui$.webview.get()?.executeJavaScript?.('NouTube.pause()')
   } catch {}
   offlineUi$.playing.set({ list: playable, index: start })
+}
+
+// ---- Sin internet → abrir "Mis descargas" ----
+
+/** true / false según la conexión del teléfono; null si no se puede saber. */
+export function isOnlineNow(): boolean | null {
+  try {
+    return native.isOnline?.() ?? null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Abre "Mis descargas" sola, una vez por cada racha sin internet, si hay algo para ver.
+ * Si el cliente la cierra, no vuelve a abrirse hasta que regrese el internet.
+ */
+export function autoOpenOffline(): boolean {
+  if (!offlineSupported || offlineUi$.autoOpened.peek() || offlineUi$.open.peek()) return false
+  if (!offline$.items.peek().some((x) => !x.missing)) return false
+  offlineUi$.autoOpened.set(true)
+  offlineUi$.open.set(true)
+  return true
+}
+
+/** Revisa la conexión. `first`: al abrir la app (ahí sí se abre sola sin esperar un error). */
+export function checkConnection(first = false) {
+  const online = isOnlineNow()
+  if (online === null) return
+  const before = offlineUi$.online.peek()
+  offlineUi$.online.set(online)
+  if (!online) {
+    if (first || before === null) autoOpenOffline()
+    return
+  }
+  if (before === false) {
+    offlineUi$.autoOpened.set(false)
+    offlineUi$.reconnectCount.set((n) => n + 1)
+    if (offlineUi$.open.peek()) offlineUi$.reconnected.set(true)
+  }
 }

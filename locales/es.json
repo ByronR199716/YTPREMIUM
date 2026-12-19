@@ -496,6 +496,9 @@
     "availableMany": "{{count}} videos listos para ver sin internet",
     "noDownloadsYet": "Aquí aparecerán los videos que descargues",
     "playError": "Tu teléfono no puede reproducir este archivo. Prueba descargarlo en otra calidad.",
-    "upNext": "A continuación"
+    "upNext": "A continuación",
+    "availableOfflineBadge": "Funciona sin internet",
+    "reconnected": "Conexión recuperada",
+    "backToYoutube": "Volver a YouTube"
   }
 }

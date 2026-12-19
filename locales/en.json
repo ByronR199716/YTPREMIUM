@@ -513,6 +513,9 @@
     "availableMany": "{{count}} videos ready to watch offline",
     "noDownloadsYet": "Videos you download will show up here",
     "playError": "Your phone can't play this file. Try downloading it in another quality.",
-    "upNext": "Up next"
+    "upNext": "Up next",
+    "availableOfflineBadge": "Works offline",
+    "reconnected": "You're back online",
+    "backToYoutube": "Back to YouTube"
   }
 }
