@@ -14,7 +14,7 @@
       android:name=".NouOfflinePlayerActivity"
       android:exported="false"
       android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode"
-      android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen" />
+      android:theme="@style/YTPremiumOfflinePlayer" />
 
     <service
       android:name=".NouService"

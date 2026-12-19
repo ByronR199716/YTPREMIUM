@@ -44,6 +44,41 @@ import org.json.JSONArray
  */
 @OptIn(UnstableApi::class)
 class NouOfflinePlayerActivity : Activity() {
+  /** Flecha "atrás" blanca, dibujada sin recursos. */
+  private class BackArrowDrawable(private val stroke: Float) : android.graphics.drawable.Drawable() {
+    private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+      color = Color.WHITE
+      style = android.graphics.Paint.Style.STROKE
+      strokeWidth = stroke
+      strokeCap = android.graphics.Paint.Cap.ROUND
+      strokeJoin = android.graphics.Paint.Join.ROUND
+    }
+    private val size = (stroke * 10).toInt()
+
+    override fun draw(canvas: android.graphics.Canvas) {
+      val b = bounds
+      val s = minOf(b.width(), b.height()) * 0.8f
+      val cx = b.exactCenterX()
+      val cy = b.exactCenterY()
+      val path = android.graphics.Path().apply {
+        moveTo(cx + s / 2, cy)
+        lineTo(cx - s / 2, cy)
+        moveTo(cx - s / 2 + s * 0.4f, cy - s * 0.4f)
+        lineTo(cx - s / 2, cy)
+        lineTo(cx - s / 2 + s * 0.4f, cy + s * 0.4f)
+      }
+      canvas.drawPath(path, paint)
+    }
+
+    override fun getIntrinsicWidth() = size
+    override fun getIntrinsicHeight() = size
+    override fun setAlpha(alpha: Int) { paint.alpha = alpha }
+    override fun setColorFilter(colorFilter: android.graphics.ColorFilter?) { paint.colorFilter = colorFilter }
+    @Deprecated("Deprecated in Java")
+    override fun getOpacity() = android.graphics.PixelFormat.TRANSLUCENT
+  }
+
+
   companion object {
     private const val EXTRA_ITEMS = "items"
     private const val EXTRA_INDEX = "index"
@@ -75,6 +110,18 @@ class NouOfflinePlayerActivity : Activity() {
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
+    try {
+      setUp()
+    } catch (e: Throwable) {
+      android.util.Log.e("NouOfflinePlayer", "No se pudo abrir el reproductor", e)
+      player?.release()
+      player = null
+      Toast.makeText(this, "No se pudo abrir el reproductor: ${e.javaClass.simpleName} ${e.message.orEmpty()}".take(200), Toast.LENGTH_LONG).show()
+      finish()
+    }
+  }
+
+  private fun setUp() {
     items = parseItems(intent.getStringExtra(EXTRA_ITEMS).orEmpty())
     if (items.isEmpty()) {
       finish()
@@ -103,7 +150,7 @@ class NouOfflinePlayerActivity : Activity() {
       controllerShowTimeoutMs = 3_500
       setControllerVisibilityListener(object : PlayerView.ControllerVisibilityListener {
         override fun onVisibilityChanged(visibility: Int) {
-          topBar.visibility = visibility
+          if (::topBar.isInitialized) topBar.visibility = visibility
         }
       })
       setFullscreenButtonClickListener(object : PlayerView.FullscreenButtonClickListener {
@@ -199,8 +246,8 @@ class NouOfflinePlayerActivity : Activity() {
       setPadding(dp(8), dp(28), dp(16), dp(28))
     }
     val back = ImageButton(this).apply {
-      setImageResource(androidx.appcompat.R.drawable.abc_ic_ab_back_material)
-      setColorFilter(Color.WHITE)
+      setImageDrawable(BackArrowDrawable(dp(2).toFloat()))
+      scaleType = android.widget.ImageView.ScaleType.CENTER
       background = GradientDrawable().apply {
         shape = GradientDrawable.OVAL
         setColor(Color.argb(90, 0, 0, 0))
