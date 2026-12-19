@@ -164,6 +164,7 @@ class NouOfflinePlayerActivity : Activity() {
     setContentView(root)
 
     val exo = ExoPlayer.Builder(this).build()
+    player = exo
     exo.setAudioAttributes(
       AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(),
       true,
@@ -217,7 +218,6 @@ class NouOfflinePlayerActivity : Activity() {
       }
     })
     playerView.player = exo
-    player = exo
     showItem(startIndex)
     exo.prepare()
     exo.play()
