@@ -8,20 +8,46 @@ import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
+import android.webkit.MimeTypeMap
 import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 
 /**
- * YTPremium: "Mis descargas". Los videos siguen guardados en la carpeta Descargas (como antes);
- * aquí se leen sus datos (duración, tamaño, miniatura) para mostrarlos sin internet, se comprueba
- * si siguen existiendo, se recuperan los que la app descargó antes y se borran.
+ * YTPremium: "Mis descargas". Como en SpotTube, las descargas nuevas se guardan en la carpeta
+ * propia de la app (sin permisos, siempre legible sin internet) y se reproducen desde ahí.
+ * Las descargas anteriores siguen en la carpeta Descargas (content://) y también se muestran.
  */
 object NouOffline {
   private const val THUMB_DIR = "offline-thumbs"
-  private const val POSITIONS = "nou_offline_positions"
+  private const val MEDIA_DIR = "Descargas"
   private val MEDIA_EXTENSIONS = setOf("mp4", "webm", "mkv", "m4a", "mp3", "opus", "ogg", "aac", "3gp", "mov")
+
+  /** Carpeta propia de la app donde quedan las descargas nuevas. */
+  fun mediaDir(context: Context): File {
+    val dir = context.getExternalFilesDir(MEDIA_DIR) ?: File(context.filesDir, MEDIA_DIR)
+    dir.mkdirs()
+    return dir
+  }
+
+  /** Mueve el archivo terminado de yt-dlp a la carpeta de la app y devuelve su file://. */
+  fun saveToAppFolder(context: Context, source: File): Uri {
+    val dir = mediaDir(context)
+    val base = source.nameWithoutExtension.take(150).ifBlank { "video" }
+    val ext = source.extension.ifBlank { "mp4" }
+    var target = File(dir, "$base.$ext")
+    var n = 1
+    while (target.exists()) target = File(dir, "$base (${n++}).$ext")
+    if (!source.renameTo(target)) {
+      source.inputStream().use { input -> target.outputStream().use { input.copyTo(it) } }
+      source.delete()
+    }
+    if (!target.isFile || target.length() <= 0L) throw Exception("No se pudo guardar la descarga")
+    return Uri.fromFile(target)
+  }
+
+  private fun isFileUri(uri: Uri) = uri.scheme == "file"
 
   private fun thumbFile(context: Context, key: String): File {
     val safe = key.replace(Regex("[^A-Za-z0-9_-]"), "_").take(60).ifBlank { "item" }
@@ -106,7 +132,15 @@ object NouOffline {
   private data class Info(val name: String, val mime: String, val size: Long)
 
   private fun query(context: Context, uri: Uri): Info? = try {
-    context.contentResolver.query(
+    if (isFileUri(uri)) {
+      val file = File(uri.path.orEmpty())
+      if (!file.isFile) null
+      else Info(
+        file.name,
+        MimeTypeMap.getSingleton().getMimeTypeFromExtension(file.extension.lowercase()).orEmpty(),
+        file.length(),
+      )
+    } else context.contentResolver.query(
       uri,
       arrayOf(MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.MIME_TYPE, MediaStore.MediaColumns.SIZE),
       null, null, null,
@@ -123,6 +157,7 @@ object NouOffline {
     val uri = Uri.parse(uriString)
     val info = query(context, uri) ?: return false
     if (info.size <= 0L) return false
+    if (isFileUri(uri)) return File(uri.path.orEmpty()).canRead()
     return try {
       context.contentResolver.openFileDescriptor(uri, "r")?.use { true } ?: false
     } catch (_: Throwable) {
@@ -130,8 +165,23 @@ object NouOffline {
     }
   }
 
-  /** Videos y audios que esta app guardó en Descargas (también los de versiones anteriores). */
+  /** Videos y audios de la carpeta de la app y los que versiones anteriores guardaron en Descargas. */
   fun listOwn(context: Context): List<Map<String, Any>> {
+    val own = mediaDir(context).listFiles().orEmpty()
+      .filter { it.isFile && it.length() > 0L && it.extension.lowercase() in MEDIA_EXTENSIONS }
+      .map { file ->
+        mapOf<String, Any>(
+          "uri" to Uri.fromFile(file).toString(),
+          "name" to file.name,
+          "mime" to MimeTypeMap.getSingleton().getMimeTypeFromExtension(file.extension.lowercase()).orEmpty(),
+          "size" to file.length().toDouble(),
+          "addedAt" to file.lastModified().toDouble(),
+        )
+      }
+    return own + listOldDownloads(context)
+  }
+
+  private fun listOldDownloads(context: Context): List<Map<String, Any>> {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return emptyList()
     val collection = MediaStore.Downloads.EXTERNAL_CONTENT_URI
     val projection = arrayOf(
@@ -174,7 +224,13 @@ object NouOffline {
   /** Borra el archivo del teléfono y su miniatura. true si ya no existe. */
   fun delete(context: Context, uriString: String, key: String): Boolean {
     thumbFile(context, key).delete()
-    context.getSharedPreferences(POSITIONS, Context.MODE_PRIVATE).edit().remove(uriString).apply()
+    val uri = Uri.parse(uriString)
+    if (isFileUri(uri)) {
+      val file = File(uri.path.orEmpty())
+      // Solo se borra dentro de la carpeta de la app.
+      if (file.canonicalPath.startsWith(mediaDir(context).canonicalPath)) file.delete()
+      return !file.exists()
+    }
     return try {
       context.contentResolver.delete(Uri.parse(uriString), null, null)
       !exists(context, uriString)
@@ -182,26 +238,4 @@ object NouOffline {
       !exists(context, uriString)
     }
   }
-
-  // ---- Posición donde quedó cada video ("Continuar viendo") ----
-
-  fun savePosition(context: Context, uri: String, positionMs: Long, durationMs: Long) {
-    val prefs = context.getSharedPreferences(POSITIONS, Context.MODE_PRIVATE).edit()
-    // Al principio o casi al final no hay nada que continuar.
-    if (durationMs <= 0L || positionMs < 5_000L || positionMs > durationMs - 10_000L) prefs.remove(uri)
-    else prefs.putString(uri, "$positionMs/$durationMs")
-    prefs.apply()
-  }
-
-  fun position(context: Context, uri: String): Long =
-    context.getSharedPreferences(POSITIONS, Context.MODE_PRIVATE).getString(uri, null)
-      ?.substringBefore('/')?.toLongOrNull() ?: 0L
-
-  fun positions(context: Context): Map<String, Any> =
-    context.getSharedPreferences(POSITIONS, Context.MODE_PRIVATE).all.mapNotNull { (key, value) ->
-      val parts = (value as? String)?.split('/') ?: return@mapNotNull null
-      val pos = parts.getOrNull(0)?.toLongOrNull() ?: return@mapNotNull null
-      val dur = parts.getOrNull(1)?.toLongOrNull() ?: return@mapNotNull null
-      key to listOf(pos.toDouble(), dur.toDouble())
-    }.toMap()
 }

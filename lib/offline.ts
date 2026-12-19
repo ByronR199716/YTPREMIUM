@@ -21,15 +21,20 @@ type OfflineNative = {
   offlineExists?: (typeof NouTubeViewModule)['offlineExists']
   offlineListOwn?: (typeof NouTubeViewModule)['offlineListOwn']
   offlineDelete?: (typeof NouTubeViewModule)['offlineDelete']
-  offlinePositions?: (typeof NouTubeViewModule)['offlinePositions']
-  offlinePlay?: (typeof NouTubeViewModule)['offlinePlay']
 }
 
 const native = (isAndroid ? NouTubeViewModule : {}) as OfflineNative
 
-export const offlineSupported = isAndroid && typeof native.offlinePlay === 'function'
+export const offlineSupported = isAndroid && typeof native.offlineListOwn === 'function'
 
-const thumbKey = (videoId: string, uri: string) => videoId || `file-${mediaKey(uri)}`
+const hash = (text: string) => {
+  let h = 0
+  for (let i = 0; i < text.length; i++) h = (h * 31 + text.charCodeAt(i)) | 0
+  return (h >>> 0).toString(36)
+}
+
+const thumbKey = (videoId: string, uri: string) =>
+  videoId || (uri.startsWith('content://') ? `file-${mediaKey(uri)}` : `file-${hash(uri)}`)
 
 const withTimeout = <T>(promise: Promise<T>, ms: number, fallback: T) =>
   Promise.race([promise, new Promise<T>((resolve) => setTimeout(() => resolve(fallback), ms))])
@@ -166,32 +171,32 @@ export async function deleteOffline(item: OfflineVideo): Promise<boolean> {
       gone = false
     }
   }
-  if (gone) offline$.items.set(offline$.items.peek().filter((x) => x.id !== item.id))
+  if (gone) {
+    offline$.items.set(offline$.items.peek().filter((x) => x.id !== item.id))
+    offline$.positions[item.id].delete()
+  }
   return gone
 }
 
-export function offlinePositions(): Record<string, [number, number]> {
-  try {
-    return native.offlinePositions?.() ?? {}
-  } catch {
-    return {}
-  }
+/** Guarda dónde quedó el video (en segundos). Al principio o casi al final, se olvida. */
+export function saveOfflinePosition(id: string, position: number, duration: number) {
+  if (!id) return
+  if (!(duration > 0) || position < 5 || position > duration - 10) offline$.positions[id].delete()
+  else offline$.positions[id].set([position, duration])
 }
 
-/** Abre el reproductor con la lista dada, empezando por `index`. */
+export function offlinePosition(id: string): number {
+  return offline$.positions[id].peek()?.[0] ?? 0
+}
+
+/** Abre el reproductor (dentro de la app) con la lista dada, empezando por `index`. */
 export function playOffline(list: OfflineVideo[], index: number) {
   const playable = list.filter((x) => !x.missing)
   const start = Math.max(0, playable.findIndex((x) => x.id === list[index]?.id))
-  if (!playable.length || !native.offlinePlay) return
+  if (!playable.length) return
   // Que no suene el video de YouTube al mismo tiempo.
   try {
     ui$.webview.get()?.executeJavaScript?.('NouTube.pause()')
   } catch {}
-  native.offlinePlay(
-    JSON.stringify(
-      playable.map((x) => ({ uri: x.id, title: x.title, subtitle: x.channel, thumbnail: x.thumbnail })),
-    ),
-    start,
-    'Tu teléfono no puede reproducir este archivo. Prueba descargarlo en otra calidad.',
-  )
+  offlineUi$.playing.set({ list: playable, index: start })
 }

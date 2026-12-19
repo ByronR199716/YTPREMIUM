@@ -494,6 +494,8 @@
     "openButton": "Ver mis descargas",
     "availableOne": "1 video listo para ver sin internet",
     "availableMany": "{{count}} videos listos para ver sin internet",
-    "noDownloadsYet": "Aquí aparecerán los videos que descargues"
+    "noDownloadsYet": "Aquí aparecerán los videos que descargues",
+    "playError": "Tu teléfono no puede reproducir este archivo. Prueba descargarlo en otra calidad.",
+    "upNext": "A continuación"
   }
 }

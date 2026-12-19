@@ -335,15 +335,6 @@ class NouTubeViewModule : Module() {
       }
     }
 
-    Function("offlinePositions") {
-      appContext.reactContext?.applicationContext?.let { NouOffline.positions(it) } ?: emptyMap<String, Any>()
-    }
-
-    Function("offlinePlay") { itemsJson: String, index: Int, errorText: String ->
-      val ctx = appContext.currentActivity ?: appContext.reactContext ?: throw Exception("Application context is unavailable")
-      NouOfflinePlayerActivity.start(ctx, itemsJson, index, errorText)
-    }
-
     AsyncFunction("getDownloadsPath") {
       android.os.Environment.DIRECTORY_DOWNLOADS
     }

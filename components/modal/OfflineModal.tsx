@@ -18,7 +18,8 @@ import { useValue } from '@legendapp/state/react'
 import { t } from 'i18next'
 import { NouText } from '../NouText'
 import { offline$, offlineUi$ } from '@/states/offline'
-import { deleteOffline, offlinePositions, playOffline, refreshOffline } from '@/lib/offline'
+import { deleteOffline, playOffline, refreshOffline } from '@/lib/offline'
+import { OfflinePlayer } from './OfflinePlayer'
 import { formatAddedAt, formatBytes, formatDuration, type OfflineVideo } from '@/lib/offline-utils'
 import { clsx, nIf } from '@/lib/utils'
 
@@ -346,19 +347,19 @@ const OfflineScreen = ({ onClose }: { onClose: () => void }) => {
   const items = useValue(offline$.items)
   const scanning = useValue(offlineUi$.scanning)
   const [filter, setFilter] = useState<Filter>('all')
-  const [positions, setPositions] = useState<Record<string, [number, number]>>({})
+  const positions = useValue(offline$.positions)
+  const playing = useValue(offlineUi$.playing)
   const [selected, setSelected] = useState<OfflineVideo | null>(null)
   const { width: screenWidth } = useWindowDimensions()
   const cardWidth = Math.min(screenWidth, 720) - 32
 
   const reload = useCallback(() => {
-    setPositions(offlinePositions())
     void refreshOffline()
   }, [])
 
   useEffect(() => {
     reload()
-    // Al volver del reproductor: actualizar "Continuar" y los archivos borrados.
+    // Al volver a la app: revisar si borraron archivos desde fuera.
     const sub = AppState.addEventListener('change', (state) => state === 'active' && reload())
     return () => sub.remove()
   }, [reload])
@@ -400,7 +401,12 @@ const OfflineScreen = ({ onClose }: { onClose: () => void }) => {
   }
 
   return (
-    <Modal visible animationType="slide" onRequestClose={onClose} statusBarTranslucent={false}>
+    <Modal
+      visible
+      animationType="slide"
+      onRequestClose={() => (offlineUi$.playing.peek() ? offlineUi$.playing.set(null) : onClose())}
+      statusBarTranslucent={false}
+    >
       <SafeAreaView className="flex-1 bg-zinc-100 dark:bg-zinc-950" edges={['top', 'bottom']}>
         <FlatList
           data={visible}
@@ -448,6 +454,7 @@ const OfflineScreen = ({ onClose }: { onClose: () => void }) => {
             </View>
           )}
         />
+        {nIf(playing, playing && <OfflinePlayer list={playing.list} index={playing.index} />)}
         {nIf(
           selected,
           selected && (

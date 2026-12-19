@@ -511,6 +511,8 @@
     "openButton": "See my downloads",
     "availableOne": "1 video ready to watch offline",
     "availableMany": "{{count}} videos ready to watch offline",
-    "noDownloadsYet": "Videos you download will show up here"
+    "noDownloadsYet": "Videos you download will show up here",
+    "playError": "Your phone can't play this file. Try downloading it in another quality.",
+    "upNext": "Up next"
   }
 }
