@@ -13,7 +13,8 @@ import type { DownloadPreset } from '@/lib/download-format'
  */
 const MOBILE = !isWeb
 const DEFAULT_HEADER_POSITION: 'top' | 'bottom' = MOBILE ? 'bottom' : 'top'
-// 2026-12-19 (dueño): barra fija abajo, doble toque para ocultarla y botones Atrás/Adelante/Recargar.
+// 2026-12-19 (dueño): barra fija abajo, doble toque para ocultarla y botones Atrás/Recargar
+// (2026-12-22: sin Adelante por defecto).
 const DEFAULT_AUTO_HIDE_HEADER = false
 const DEFAULT_DOUBLE_TAP_HEADER = MOBILE
 const DEFAULT_NAV_BUTTONS = MOBILE
@@ -132,7 +133,7 @@ export const normalizeSettings = <T extends Partial<SettingsSnapshot> | undefine
     data.showBackButtonInHeader = DEFAULT_NAV_BUTTONS
   }
   if (typeof data.showForwardButtonInHeader !== 'boolean') {
-    data.showForwardButtonInHeader = DEFAULT_NAV_BUTTONS
+    data.showForwardButtonInHeader = false
   }
   if (typeof data.showReloadButtonInHeader !== 'boolean') {
     data.showReloadButtonInHeader = DEFAULT_NAV_BUTTONS
@@ -239,7 +240,7 @@ export const applyYtpToolbarDefaults = <T extends Partial<Store> | undefined>(da
   data.hideToolbarWhenScrolled = false
   data.doubleTapToToggleHeader = true
   data.showBackButtonInHeader = true
-  data.showForwardButtonInHeader = true
+  data.showForwardButtonInHeader = false
   data.showReloadButtonInHeader = true
   data.ytpToolbarDefaults2026 = true
   return data
@@ -289,7 +290,7 @@ export const getSettingsSnapshot = (value: Partial<Store> | undefined = settings
   showBackButtonInHeader:
     typeof value?.showBackButtonInHeader === 'boolean' ? value.showBackButtonInHeader : DEFAULT_NAV_BUTTONS,
   showForwardButtonInHeader:
-    typeof value?.showForwardButtonInHeader === 'boolean' ? value.showForwardButtonInHeader : DEFAULT_NAV_BUTTONS,
+    typeof value?.showForwardButtonInHeader === 'boolean' ? value.showForwardButtonInHeader : false,
   showHomeButtonInHeader: Boolean(value?.showHomeButtonInHeader),
   showHistoryButtonInHeader: Boolean(value?.showHistoryButtonInHeader),
   showReloadButtonInHeader:
@@ -362,7 +363,7 @@ export const settings$ = observable<Store>({
   showOriginalVideoTitle: false,
   useSystemCaptionStyle: false,
   showBackButtonInHeader: DEFAULT_NAV_BUTTONS,
-  showForwardButtonInHeader: DEFAULT_NAV_BUTTONS,
+  showForwardButtonInHeader: false,
   showHomeButtonInHeader: false,
   showHistoryButtonInHeader: false,
   showReloadButtonInHeader: DEFAULT_NAV_BUTTONS,
