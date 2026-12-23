@@ -74,6 +74,8 @@ declare class NouTubeViewModule extends NativeModule {
   openInstallPermissionSettings(): void
   installAppUpdate(): void
   cleanupAppUpdate(): void
+  /* Android only: the Chromium major version of the system WebView. */
+  getWebViewChromeVersion?(): number | null
   translateText(text: string, targetLanguage: string): Promise<{ text: string; sourceLanguage?: string }>
   getTranslationSupportedLanguages(): string[]
 }
