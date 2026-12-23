@@ -8,7 +8,7 @@ import { watchLoadUrl } from '@/lib/watch-load-url'
 import { bookmarks$, newBookmark } from '@/states/bookmarks'
 import { EmbedVideoModal } from '@/components/modal/EmbedVideoModal'
 import NouTubeViewModule, { NouTubeView } from '@/modules/nou-tube-view'
-import { StyleSheet, View } from 'react-native'
+import { Appearance, StyleSheet, useColorScheme, View } from 'react-native'
 import { setPageUrl } from '@/lib/page'
 import { advanceQueue, trackQueuePlaying, getQueueLaunchUrl } from '@/lib/queue'
 import { getLastPlaying } from '@/lib/last-playing'
@@ -132,6 +132,10 @@ const releasePlaybackSource = 'window._nou_holdPlayback = false'
 const splitRolePrelude = (enabled: boolean, role: 'browse' | 'player', mini = false) =>
   enabled ? `window.NouTubeRole = ${JSON.stringify(role)};window.NouTubeNativeMini = ${mini};` : ''
 
+/** YTPremium: tema que debe mostrar YouTube, el mismo de la app (content/page-theme.ts). */
+const getPageTheme = () =>
+  isAndroid ? (settings$.theme.get() ?? (Appearance.getColorScheme() === 'light' ? 'light' : 'dark')) : undefined
+
 const getContentSettingsSnapshot = () => {
   const {
     sponsorBlock,
@@ -155,6 +159,7 @@ const getContentSettingsSnapshot = () => {
     showMediaNotificationForwardButton,
   } = settings$.get()
   return {
+    pageTheme: getPageTheme(),
     sponsorBlock,
     blockAds,
     playbackRate,
@@ -525,6 +530,9 @@ export const MainPageContent: React.FC<{ contentJs: string }> = ({ contentJs }) 
   // prelude decides what the in-page interceptor strips before the page renders,
   // and the post-load sync cannot bring back data stripped on the way in.
   const blockAds = useValue(settings$.blockAds)
+  // Suscrito: la página siguiente debe empezar con el tema actual, también si cambia el del teléfono.
+  const theme = useValue(settings$.theme)
+  const colorScheme = useColorScheme()
   const contentSettings = { ...getContentSettingsSnapshot(), blockAds }
   // Subscribed so a saved or toggled script reaches the next document start.
   const userStylesState = useValue(userStyles$)
@@ -657,6 +665,10 @@ export const MainPageContent: React.FC<{ contentJs: string }> = ({ contentJs }) 
       void mainClient.setBlockAds(settings.blockAds)
     }
   }, [nativeViews])
+
+  useEffect(() => {
+    if (isAndroid) syncSettingsToWebview()
+  }, [theme, colorScheme, syncSettingsToWebview])
 
   // The url observer below fires once as it mounts. When the restore above put
   // the video straight into the player, that first fire is the browsing page's

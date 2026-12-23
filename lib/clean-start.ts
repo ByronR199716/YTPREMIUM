@@ -13,7 +13,7 @@ import NouTubeViewModule from '@/modules/nou-tube-view'
  * - se borran los datos del navegador interno: cookies (sesión de Google), almacenamiento y caché;
  * - se borra la yt-dlp actualizada, para que vuelva la que trae la app.
  * Se conservan: el código de acceso (MMKV `ytpremium-access`), los videos
- * descargados, la biblioteca, el historial y la cola.
+ * descargados, la biblioteca, el historial, la cola y el tema (claro u oscuro) elegido.
  *
  * Este archivo se importa primero en index.js, antes que los ajustes: así la app
  * ya carga los valores de fábrica. La parte del navegador (nativa) la termina
@@ -25,6 +25,7 @@ const RESET_KEYS = ['settings', 'tabs']
 
 let pending = false
 let hadOldData = false
+let keptTheme: 'dark' | 'light' | null = null
 
 if (Platform.OS === 'android') {
   try {
@@ -33,6 +34,10 @@ if (Platform.OS === 'android') {
       // Mismo almacenamiento que usa Legend State (ObservablePersistMMKV).
       const persisted = createMMKV({ id: 'obsPersist' })
       hadOldData = persisted.contains('settings')
+      try {
+        const theme = JSON.parse(persisted.getString('settings') || '{}')?.theme
+        if (theme === 'dark' || theme === 'light') keptTheme = theme
+      } catch {}
       for (const key of RESET_KEYS) {
         persisted.remove(key)
         persisted.remove(`${key}__m`)
@@ -46,6 +51,9 @@ if (Platform.OS === 'android') {
 
 /** Whether this launch reset the data a previous version left behind. */
 export const cleanStartResetOldData = () => hadOldData
+
+/** El tema que el cliente había elegido antes de la limpieza; se vuelve a poner en app/_layout.tsx. */
+export const cleanStartKeptTheme = () => keptTheme
 
 export const isCleanStartPending = () => pending
 

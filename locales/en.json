@@ -425,7 +425,7 @@
       "system": "System",
       "dark": "Dark",
       "light": "Light",
-      "hint": "Applies to the app and YouTube. Restart manually if change not reflected in webview."
+      "hint": "Applies to the app and to YouTube. YouTube Music is always dark. If a video is open, YouTube changes once you leave it."
     },
     "dynamicColor": {
       "label": "Dynamic color",

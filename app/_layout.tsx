@@ -17,6 +17,7 @@ import { syncFeedNotificationTask } from '@/lib/feed-notifications'
 import { useWindowControlsInsets } from '@/lib/hooks/useWindowControlsInsets'
 import { useToolbarBesideWindowControls } from '@/lib/hooks/useToolbarBesideWindowControls'
 import { AccessGate } from '@/components/access/AccessGate'
+import { cleanStartKeptTheme } from '@/lib/clean-start'
 
 function RootLayoutContent() {
   const feedsEnabled = useValue(settings$.feedsEnabled)
@@ -33,6 +34,12 @@ function RootLayoutContent() {
     })
     return () => subscription.remove()
   }, [feedsEnabled, feedNotificationsEnabled])
+
+  // YTPremium: la limpieza única de la versión nueva no pierde el tema elegido.
+  useEffect(() => {
+    const kept = cleanStartKeptTheme()
+    if (kept) settings$.theme.set(kept)
+  }, [])
 
   useObserveEffect(settings$.theme, ({ value }) => {
     Appearance.setColorScheme?.(value ?? 'unspecified')

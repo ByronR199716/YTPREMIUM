@@ -26,6 +26,14 @@ import { installPlayerGestures } from './player-gestures'
 import { installPinchToFill } from './pinch-fill'
 import { installBackgroundFrames } from './background-frames'
 import { installHideOpenAppButton } from './open-app'
+import { installPageTheme } from './page-theme'
+
+// Aparte: un fallo del tema no debe dejar sin efecto lo demás.
+try {
+  installPageTheme()
+} catch (e) {
+  console.error('NouScript theme: ', e)
+}
 
 try {
   if ((window as any).NouTubePreferH264) {

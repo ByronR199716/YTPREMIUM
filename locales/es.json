@@ -427,7 +427,7 @@
       "system": "Sistema",
       "dark": "Oscuro",
       "light": "Claro",
-      "hint": "Se aplica a la aplicación y a YouTube. Reinicia manualmente sí el cambio no se refleja en la vista web."
+      "hint": "Se aplica a la aplicación y a YouTube. YouTube Music siempre es oscuro. Si hay un video abierto, YouTube cambia al salir de él."
     },
     "dynamicColor": {
       "label": "Color dinámico",

@@ -24,6 +24,8 @@ const DEFAULT_HEADER_POSITION: 'top' | 'bottom' = MOBILE ? 'bottom' : 'top'
 const DEFAULT_AUTO_HIDE_HEADER = false
 const DEFAULT_DOUBLE_TAP_HEADER = MOBILE
 const DEFAULT_NAV_BUTTONS = MOBILE
+// 2026-12-23 (dueño): oscuro de fábrica también en el celular.
+const DEFAULT_THEME = 'dark' as null | 'dark' | 'light'
 const DEFAULT_TOOLBAR_LIBRARY_STAR = !MOBILE
 const DEFAULT_FEEDS_ENABLED = !MOBILE
 const DEFAULT_HIDE_SHORTS = !MOBILE
@@ -381,7 +383,9 @@ export const getSettingsSnapshot = (value: Partial<Store> | undefined = settings
   desktopMode: Boolean(value?.desktopMode),
   desktopModeYT: Boolean(value?.desktopModeYT),
   defaultZoom: typeof value?.defaultZoom === 'number' ? value.defaultZoom : 100,
-  theme: value?.theme === 'dark' || value?.theme === 'light' ? value.theme : null,
+  // null = "Sistema", elegido a mano; sin valor, el de fábrica.
+  theme:
+    value?.theme === 'dark' || value?.theme === 'light' ? value.theme : value?.theme === null ? null : DEFAULT_THEME,
   dynamicColor: typeof value?.dynamicColor === 'boolean' ? value.dynamicColor : true,
   proxyEnabled: Boolean(value?.proxyEnabled),
   proxyType: value?.proxyType === 'socks' ? 'socks' : 'http',
@@ -457,7 +461,7 @@ export const settings$ = observable<Store>({
   desktopMode: false,
   desktopModeYT: false,
   defaultZoom: 100,
-  theme: isWeb ? 'dark' : null,
+  theme: DEFAULT_THEME,
   dynamicColor: true,
   proxyEnabled: false,
   proxyType: 'http',
