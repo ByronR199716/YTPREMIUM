@@ -19,7 +19,11 @@ import {
  */
 const MOBILE = !isWeb
 const DEFAULT_HEADER_POSITION: 'top' | 'bottom' = MOBILE ? 'bottom' : 'top'
-const DEFAULT_AUTO_HIDE_HEADER = MOBILE
+// 2026-12-19 (dueño): barra fija abajo, doble toque para ocultarla y botones Atrás/Recargar
+// (2026-12-22: sin Adelante por defecto).
+const DEFAULT_AUTO_HIDE_HEADER = false
+const DEFAULT_DOUBLE_TAP_HEADER = MOBILE
+const DEFAULT_NAV_BUTTONS = MOBILE
 const DEFAULT_TOOLBAR_LIBRARY_STAR = !MOBILE
 const DEFAULT_FEEDS_ENABLED = !MOBILE
 const DEFAULT_HIDE_SHORTS = !MOBILE
@@ -107,6 +111,8 @@ interface Store extends SettingsSnapshot {
   // Credentials stay on this device; snapshots used by sync/backups omit them.
   proxyUsername: string
   proxyPassword: string
+  /** YTPremium: ya se aplicó una vez la barra de 2026-12-19 a esta instalación. */
+  ytpToolbarDefaults2026: boolean
   downloadPath: string
   downloadUseCookies: boolean
   downloadPresets: DownloadPreset[]
@@ -150,13 +156,13 @@ export const normalizeSettings = <T extends Partial<SettingsSnapshot> | undefine
     data.showHistoryButtonInHeader = false
   }
   if (typeof data.showBackButtonInHeader !== 'boolean') {
-    data.showBackButtonInHeader = false
+    data.showBackButtonInHeader = DEFAULT_NAV_BUTTONS
   }
   if (typeof data.showForwardButtonInHeader !== 'boolean') {
     data.showForwardButtonInHeader = false
   }
   if (typeof data.showReloadButtonInHeader !== 'boolean') {
-    data.showReloadButtonInHeader = false
+    data.showReloadButtonInHeader = DEFAULT_NAV_BUTTONS
   }
   if (typeof data.playbackQuality !== 'string') {
     data.playbackQuality = 'auto'
@@ -230,7 +236,7 @@ export const normalizeSettings = <T extends Partial<SettingsSnapshot> | undefine
     data.autoHideSidebar = false
   }
   if (typeof data.doubleTapToToggleHeader !== 'boolean') {
-    data.doubleTapToToggleHeader = false
+    data.doubleTapToToggleHeader = DEFAULT_DOUBLE_TAP_HEADER
   }
   if (typeof data.translateComments !== 'boolean') {
     data.translateComments = false
@@ -272,13 +278,31 @@ export const normalizeSettings = <T extends Partial<SettingsSnapshot> | undefine
   return data
 }
 
+/**
+ * YTPremium (2026-12-19): aplica UNA vez en el celular la barra elegida por el dueño, también a
+ * quien ya tenía la app. Después, lo que el cliente cambie se respeta.
+ */
+export const applyYtpToolbarDefaults = <T extends Partial<Store> | undefined>(data: T): T => {
+  if (!data || !MOBILE || data.ytpToolbarDefaults2026 === true) return data
+  data.headerPosition = 'bottom'
+  data.autoHideHeader = false
+  data.hideToolbarWhenScrolled = false
+  data.doubleTapToToggleHeader = true
+  data.showBackButtonInHeader = true
+  data.showForwardButtonInHeader = false
+  data.showReloadButtonInHeader = true
+  data.ytpToolbarDefaults2026 = true
+  return data
+}
+
 export const getSettingsSnapshot = (value: Partial<Store> | undefined = settings$.get()): SettingsSnapshot => ({
   language: normalizeI18nLanguage(value?.language),
   home: value?.home === 'yt-music' ? 'yt-music' : 'yt',
 
   autoHideHeader: typeof value?.autoHideHeader === 'boolean' ? value.autoHideHeader : DEFAULT_AUTO_HIDE_HEADER,
   autoHideSidebar: Boolean(value?.autoHideSidebar),
-  doubleTapToToggleHeader: Boolean(value?.doubleTapToToggleHeader),
+  doubleTapToToggleHeader:
+    typeof value?.doubleTapToToggleHeader === 'boolean' ? value.doubleTapToToggleHeader : DEFAULT_DOUBLE_TAP_HEADER,
   translateComments: Boolean(value?.translateComments),
   translationTargetLanguage:
     typeof value?.translationTargetLanguage === 'string' && value.translationTargetLanguage.trim()
@@ -317,11 +341,14 @@ export const getSettingsSnapshot = (value: Partial<Store> | undefined = settings
   showDislikes: typeof value?.showDislikes === 'boolean' ? value.showDislikes : DEFAULT_SHOW_DISLIKES,
   showOriginalVideoTitle: Boolean(value?.showOriginalVideoTitle),
   useSystemCaptionStyle: Boolean(value?.useSystemCaptionStyle),
-  showBackButtonInHeader: Boolean(value?.showBackButtonInHeader),
-  showForwardButtonInHeader: Boolean(value?.showForwardButtonInHeader),
+  showBackButtonInHeader:
+    typeof value?.showBackButtonInHeader === 'boolean' ? value.showBackButtonInHeader : DEFAULT_NAV_BUTTONS,
+  showForwardButtonInHeader:
+    typeof value?.showForwardButtonInHeader === 'boolean' ? value.showForwardButtonInHeader : false,
   showHomeButtonInHeader: Boolean(value?.showHomeButtonInHeader),
   showHistoryButtonInHeader: Boolean(value?.showHistoryButtonInHeader),
-  showReloadButtonInHeader: Boolean(value?.showReloadButtonInHeader),
+  showReloadButtonInHeader:
+    typeof value?.showReloadButtonInHeader === 'boolean' ? value.showReloadButtonInHeader : DEFAULT_NAV_BUTTONS,
   showPlaybackSpeedControl: Boolean(value?.showPlaybackSpeedControl),
   showPlaybackQualityControl: Boolean(value?.showPlaybackQualityControl),
   showSleepTimerButtonInHeader: Boolean(value?.showSleepTimerButtonInHeader),
@@ -372,7 +399,7 @@ export const settings$ = observable<Store>({
 
   autoHideHeader: DEFAULT_AUTO_HIDE_HEADER,
   autoHideSidebar: false,
-  doubleTapToToggleHeader: false,
+  doubleTapToToggleHeader: DEFAULT_DOUBLE_TAP_HEADER,
   translateComments: false,
   translationTargetLanguage: null,
   hideToolbarWhenScrolled: false,
@@ -403,11 +430,11 @@ export const settings$ = observable<Store>({
   showDislikes: DEFAULT_SHOW_DISLIKES,
   showOriginalVideoTitle: false,
   useSystemCaptionStyle: false,
-  showBackButtonInHeader: false,
+  showBackButtonInHeader: DEFAULT_NAV_BUTTONS,
   showForwardButtonInHeader: false,
   showHomeButtonInHeader: false,
   showHistoryButtonInHeader: false,
-  showReloadButtonInHeader: false,
+  showReloadButtonInHeader: DEFAULT_NAV_BUTTONS,
   showPlaybackSpeedControl: false,
   showPlaybackQualityControl: false,
   showSleepTimerButtonInHeader: false,
@@ -442,6 +469,7 @@ export const settings$ = observable<Store>({
   downloadUseCookies: false,
   downloadPresets: [],
   lastYtDlpUpdate: 0,
+  ytpToolbarDefaults2026: true,
 })
 
 syncObservable(settings$, {
@@ -449,7 +477,7 @@ syncObservable(settings$, {
     name: 'settings',
     plugin: ObservablePersistMMKV,
     transform: {
-      load: (data: Store) => normalizeSettings(data),
+      load: (data: Store) => applyYtpToolbarDefaults(normalizeSettings(data)),
     },
   },
 })

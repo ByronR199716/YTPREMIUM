@@ -358,7 +358,9 @@ internal class NouYtDlp(private val context: Context) {
         ?.filter { it.isFile }
         ?.maxByOrNull { it.lastModified() }
         ?: throw Exception("Download completed but no output file was produced")
-      val savedUri = if (destination != null) publishToFolder(outputFile, destination) else publishToDownloads(outputFile)
+      // YTPremium: como SpotTube, siempre en la carpeta propia de la app ("Mis descargas"),
+      // aunque se haya elegido otra carpeta (ese selector no se muestra en Android).
+      val savedUri = NouOffline.saveToAppFolder(context, outputFile)
 
       return DownloadResult(
         lastLine = lastLine,

@@ -9,6 +9,8 @@ import { NouButton } from '../button/NouButton'
 import { NouSwitch } from '../switch/NouSwitch'
 import { mainClient } from '@/lib/main-client'
 import { downloads$, failDownload } from '@/states/downloads'
+import { offlineSupported, readChannelFromPage } from '@/lib/offline'
+import { offlineUi$ } from '@/states/offline'
 import { t } from 'i18next'
 import type { FormatOption } from '@/lib/main-client'
 import { findPinnedFormats, togglePinnedFormat } from '@/lib/download-format'
@@ -60,6 +62,11 @@ export const ToolsModal = () => {
   const onClose = () => {
     ui$.toolsModalOpen.set(false)
     ui$.toolsModalUrl.set('')
+  }
+
+  const openMyDownloads = () => {
+    onClose()
+    offlineUi$.open.set(true)
   }
 
   const loadFormats = useCallback((targetUrl: string) => {
@@ -152,6 +159,12 @@ export const ToolsModal = () => {
       scrollToDownloadsRef.current = true
     }
 
+    if (offlineSupported) {
+      void readChannelFromPage(targetUrl).then((channel) => {
+        if (channel && downloads$[targetUrl].get()) downloads$[targetUrl].channel.set(channel)
+      })
+    }
+
     mainClient.downloadVideo(targetUrl, formatId, effectiveDownloadPath, !isIos && useCookies).catch((err) => {
       // Setup and bridge failures can reject before any progress event arrives.
       // Keep a more detailed error already reported by the downloader.
@@ -198,6 +211,16 @@ export const ToolsModal = () => {
       >
         <View className="flex-row items-center justify-between">
           <NouText className="text-lg font-semibold">{t('modals.downloadVideo', 'Download video')}</NouText>
+          {nIf(
+            offlineSupported,
+            <Pressable
+              onPress={openMyDownloads}
+              className="flex-row items-center gap-1.5 rounded-full bg-red-600 px-3 py-1.5 active:bg-red-700"
+            >
+              <MaterialIcons name="video-library" size={16} color="white" />
+              <NouText className="text-xs font-semibold text-white">{t('offline.title')}</NouText>
+            </Pressable>,
+          )}
         </View>
 
         <View className="gap-1">
@@ -220,8 +243,9 @@ export const ToolsModal = () => {
           />
         </View>
 
+        {/* YTPremium: en Android todo va a "Mis descargas" (carpeta propia), sin elegir carpeta. */}
         {nIf(
-          !isIos && (phase === 'idle' || phase === 'choosing' || phase === 'error'),
+          !isIos && !isAndroid && (phase === 'idle' || phase === 'choosing' || phase === 'error'),
           <View className="gap-1">
             <NouText className="text-sm font-semibold text-zinc-500 dark:text-zinc-400">{t('modals.folder')}</NouText>
             <Pressable
@@ -378,9 +402,7 @@ export const ToolsModal = () => {
                         <View className="flex-1 shrink flex-row items-center gap-2 mr-auto">
                           <MaterialIcons name="check-circle" size={18} color={isDark ? '#86efac' : '#16a34a'} />
                           <NouText className="flex-1 text-xs text-zinc-500 dark:text-zinc-400" numberOfLines={2}>
-                            {isAndroid
-                              ? t('modals.savedToFolder', { folder: d.folderLabel || t('modals.downloadsFolder') })
-                              : t('modals.downloadComplete')}
+                            {isAndroid ? t('offline.savedHint') : t('modals.downloadComplete')}
                           </NouText>
                         </View>
                         {!!d.savedPath && (
@@ -391,6 +413,14 @@ export const ToolsModal = () => {
                             <NouText className="text-xs font-semibold text-zinc-700 dark:text-zinc-300">
                               {isIos ? t('modals.exportDownload') : t('buttons.open')}
                             </NouText>
+                          </Pressable>
+                        )}
+                        {offlineSupported && (
+                          <Pressable
+                            onPress={openMyDownloads}
+                            className="bg-red-600 px-3 py-1.5 rounded-lg active:bg-red-700"
+                          >
+                            <NouText className="text-xs font-semibold text-white">{t('offline.title')}</NouText>
                           </Pressable>
                         )}
                         {nIf(!!d.savedPath && !isAndroid && !isIos,

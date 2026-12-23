@@ -48,6 +48,8 @@ import { navigateHistory } from '@/lib/history-navigation'
 import { togglePictureInPicture } from '@/lib/picture-in-picture'
 import { useTwColor } from '@/lib/theme'
 import { useWindowControlsInsets } from '@/lib/hooks/useWindowControlsInsets'
+import { offlineSupported } from '@/lib/offline'
+import { offlineUi$ } from '@/states/offline'
 import { useToolbarBesideWindowControls } from '@/lib/hooks/useToolbarBesideWindowControls'
 
 const getTabLabel = (tab: { title?: string; pageUrl?: string; url?: string }) => {
@@ -87,6 +89,31 @@ const TabFavicon: React.FC<{ tab: Tab; color: string }> = ({ tab, color }) => {
   )
 }
 
+const ToolbarPill = ({
+  icon,
+  label,
+  color,
+  textColor = 'white',
+  onPress,
+}: {
+  icon: React.ComponentProps<typeof MaterialIcons>['name']
+  label: string
+  color: string
+  textColor?: string
+  onPress: () => void
+}) => (
+  <Pressable
+    onPress={onPress}
+    className="my-1 mx-0.5 flex-row items-center gap-1 self-center rounded-full px-3 py-1.5 active:opacity-75"
+    style={{ backgroundColor: color }}
+  >
+    <MaterialIcons name={icon} size={16} color={textColor} />
+    <NouText className="text-xs font-bold" style={{ color: textColor }} numberOfLines={1}>
+      {label}
+    </NouText>
+  </Pressable>
+)
+
 export const NouHeader: React.FC<{ getNoutube: () => any }> = ({ getNoutube }) => {
   const tw = useTwColor()
   const autoHideHeader = useValue(settings$.autoHideHeader)
@@ -113,6 +140,7 @@ export const NouHeader: React.FC<{ getNoutube: () => any }> = ({ getNoutube }) =
   const loopVideo = useValue(settings$.loopVideo)
   const toolbarButtonOrder = useValue(settings$.toolbarButtonOrder)
   const toolbarMenuButtons = useValue(settings$.toolbarMenuButtons)
+  const online = useValue(offlineUi$.online)
   const { width, height: windowHeight } = useWindowDimensions()
   const headerHeight = useValue(ui$.headerHeight)
   const headerShown = useValue(ui$.headerShown)
@@ -306,7 +334,11 @@ export const NouHeader: React.FC<{ getNoutube: () => any }> = ({ getNoutube }) =
     (id) => isShown(id) && (isAndroid || !isPlaybackToolbarButton(id)),
   )
   const trailingPlaybackButtonIds = isAndroid ? [] : playbackToolbarButtons.filter(isShown)
-  const leadingToolbarItemCount = leadingButtonIds.length + Number(isWeb) * (2 + Number(showReloadButtonInHeader))
+  const leadingToolbarItemCount =
+    leadingButtonIds.length +
+    Number(isWeb) * (2 + Number(showReloadButtonInHeader)) +
+    Number(offlineSupported && online !== false) * 2 +
+    Number(!isWeb) * 2
   const trailingToolbarItemCount =
     1 +
     Number(isWeb) +
@@ -487,6 +519,26 @@ export const NouHeader: React.FC<{ getNoutube: () => any }> = ({ getNoutube }) =
               />
             )
           })}
+          {/* YTPremium: botones con texto, siempre a la vista en el celular. */}
+          {nIf(
+            offlineSupported && online !== false,
+            <ToolbarPill
+              icon="offline-pin"
+              label={t('offline.title')}
+              color="#ff0033"
+              onPress={() => offlineUi$.open.set(true)}
+            />,
+          )}
+          {nIf(
+            !isWeb,
+            <ToolbarPill
+              icon={isYTMusic ? 'smart-display' : 'library-music'}
+              label={isYTMusic ? 'YouTube' : 'YT Music'}
+              color={isDark ? '#3f3f46' : '#e4e4e7'}
+              textColor={isDark ? '#fafafa' : '#18181b'}
+              onPress={onToggleHome}
+            />,
+          )}
           {nIf(
             isWeb,
             <>
@@ -636,7 +688,8 @@ export const NouHeader: React.FC<{ getNoutube: () => any }> = ({ getNoutube }) =
             )
           }
           items={[
-            {
+            // YTPremium: en el celular YouTube Music ya está en la barra.
+            ...(isWeb ? [{
               label: isYTMusic ? 'YouTube' : 'YouTube Music',
               icon: (
                 <MaterialIcons
@@ -647,7 +700,7 @@ export const NouHeader: React.FC<{ getNoutube: () => any }> = ({ getNoutube }) =
               ),
               systemImage: isYTMusic ? 'play.rectangle.stack' : 'music.note.house',
               handler: onToggleHome,
-            },
+            }] : []),
             {
               label: t('modals.history'),
               icon: <MaterialIcons name="history" size={18} color={headerControlColor} />,

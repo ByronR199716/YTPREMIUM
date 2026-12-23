@@ -24,6 +24,7 @@ import { mainClient } from '@/lib/main-client'
 import { taskbarControls } from '@/lib/taskbar-controls'
 import { onDownloadProgress } from '@/lib/download-progress'
 import { describeDownloadError } from '@/lib/download-error'
+import { recordOfflineDownload } from '@/lib/offline'
 import { t } from 'i18next'
 import { downloads$ } from '@/states/downloads'
 import { resolveUserAgent } from '@/lib/useragent'
@@ -591,6 +592,13 @@ export const MainPageContent: React.FC<{ contentJs: string }> = ({ contentJs }) 
             progress: 100,
             savedPath: payload.filePath || '',
             phase: 'done',
+          })
+          // YTPremium: queda en "Mis descargas" para verlo sin internet.
+          void recordOfflineDownload({
+            url: payload.url,
+            title: current.title,
+            channel: current.channel,
+            savedPath: payload.filePath || '',
           })
         }
       }

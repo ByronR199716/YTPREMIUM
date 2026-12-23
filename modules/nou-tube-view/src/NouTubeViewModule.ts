@@ -39,6 +39,25 @@ declare class NouTubeViewModule extends NativeModule {
   ): Promise<{ title: string; formats: Array<{ formatId: string; label: string; description: string }> }>
   downloadVideo(url: string, formatId: string, outputDir: string, useCookies: boolean): Promise<void>
   getDownloadsPath(): Promise<string>
+  // YTPremium: "Mis descargas" (android/.../NouOffline.kt)
+  offlinePrepare(
+    uri: string,
+    thumbUrls: string[],
+    key: string,
+  ): Promise<{
+    durationMs: number
+    hasVideo: boolean
+    width: number
+    height: number
+    thumbnail: string
+    size: number
+    mime: string
+    name: string
+  }>
+  offlineExists(uris: string[]): Promise<Record<string, boolean>>
+  offlineListOwn(): Promise<Array<{ uri: string; name: string; mime: string; size: number; addedAt: number }>>
+  offlineDelete(uri: string, key: string): Promise<boolean>
+  isOnline(): boolean | null
   updateYtDlp(): Promise<void>
   setLocaleStrings(strings: Record<string, string>): void
   getSystemCaptionStyle(): {

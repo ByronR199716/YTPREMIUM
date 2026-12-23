@@ -12,6 +12,8 @@ export interface DownloadState {
   savedPath: string
   // Name of the folder the file is saved to, empty for the default Downloads folder.
   folderLabel?: string
+  /** YTPremium: canal, para "Mis descargas". */
+  channel?: string
 }
 
 export const downloads$ = observable<Record<string, DownloadState>>({})
