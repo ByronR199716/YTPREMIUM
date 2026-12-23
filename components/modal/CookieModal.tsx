@@ -5,7 +5,7 @@ import { BaseCenterModal } from './BaseCenterModal'
 import { NouText } from '../NouText'
 import { TextInput, View } from 'react-native'
 import { useEffect, useState } from 'react'
-import { gray } from '@radix-ui/colors'
+import { useTwColor } from '@/lib/theme'
 import { NouButton } from '../button/NouButton'
 import { t } from 'i18next'
 import { showToast } from '@/lib/toast'
@@ -53,6 +53,7 @@ const parseCookies = (text: string) => {
 export const CookieModal = () => {
   const cookieModalOpen = useValue(ui$.cookieModalOpen)
   const [text, setText] = useState('')
+  const tw = useTwColor()
   const onClose = () => ui$.cookieModalOpen.set(false)
 
   useEffect(() => {
@@ -148,31 +149,33 @@ export const CookieModal = () => {
 
   return (
     <BaseCenterModal onClose={onClose}>
-      <View className="p-5">
-        <NouText className="text-lg font-semibold mb-4">{t('settings.injectCookieTitle')}</NouText>
-        <NouText className="mb-4 text-gray-400 text-sm leading-5">{t('settings.injectCookieHint')}</NouText>
+      <View className="p-6">
+        <NouText className="text-xl font-semibold mb-3">{t('settings.injectCookieTitle')}</NouText>
+        <NouText className="mb-5 text-sm leading-5 text-zinc-600 dark:text-zinc-400">{t('settings.injectCookieHint')}</NouText>
         <TextInput
-          className="border border-gray-600 rounded mb-6 text-white p-2 text-sm"
+          className="min-h-28 max-h-48 rounded-xl border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-4 py-3 text-sm text-zinc-900 dark:text-white"
           value={text}
           onChangeText={setText}
           placeholder={'key1=val1; key2=val2\nor\ncookies.txt'}
-          placeholderTextColor={gray.gray11}
+          placeholderTextColor={tw('zinc-500')}
+          textAlignVertical="top"
+          autoCapitalize="none"
+          autoCorrect={false}
           multiline
-          numberOfLines={3}
           autoFocus
         />
-        <View className="flex-row items-center justify-between">
+        <View className="flex-row items-center justify-between mt-6">
+          <NouButton variant="soft" size="1" onPress={onPickFile}>
+            {t('buttons.import')}
+          </NouButton>
           <View className="flex-row items-center gap-2">
             <NouButton variant="outline" size="1" onPress={onClose}>
               {t('buttons.cancel')}
             </NouButton>
-            <NouButton variant="soft" size="1" onPress={onPickFile}>
-              {t('buttons.import')}
+            <NouButton size="1" onPress={onSubmit}>
+              {t('buttons.save')}
             </NouButton>
           </View>
-          <NouButton size="1" onPress={onSubmit}>
-            {t('buttons.save')}
-          </NouButton>
         </View>
       </View>
     </BaseCenterModal>

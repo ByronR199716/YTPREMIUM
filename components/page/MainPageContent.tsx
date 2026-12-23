@@ -10,7 +10,7 @@ import { EmbedVideoModal } from '@/components/modal/EmbedVideoModal'
 import NouTubeViewModule, { NouTubeView } from '@/modules/nou-tube-view'
 import { StyleSheet, View } from 'react-native'
 import { setPageUrl } from '@/lib/page'
-import { getNextQueueUrl, trackQueueEnded, trackQueuePlaying } from '@/lib/queue'
+import { advanceQueue, trackQueuePlaying, getQueueLaunchUrl } from '@/lib/queue'
 import { getLastPlaying } from '@/lib/last-playing'
 import { normalizeUrl } from '@/lib/url'
 import { showToast } from '@/lib/toast'
@@ -21,6 +21,7 @@ import { WebviewContainer } from './webview-container'
 import { PageLoadError } from './PageLoadError'
 import { ObservableHint } from '@legendapp/state'
 import { mainClient } from '@/lib/main-client'
+import { taskbarControls } from '@/lib/taskbar-controls'
 import { onDownloadProgress } from '@/lib/download-progress'
 import { describeDownloadError } from '@/lib/download-error'
 import { t } from 'i18next'
@@ -136,6 +137,7 @@ const getContentSettingsSnapshot = () => {
     blockAds,
     playbackRate,
     playbackQuality,
+    loopVideo,
     disableAutoplay,
     miniPlayer,
     pictureInPicture,
@@ -146,12 +148,17 @@ const getContentSettingsSnapshot = () => {
     translationTargetLanguage,
     replaceWatchNavigation,
     useSystemCaptionStyle,
+    showMediaNotificationPrevButton,
+    showMediaNotificationNextButton,
+    showMediaNotificationRewindButton,
+    showMediaNotificationForwardButton,
   } = settings$.get()
   return {
     sponsorBlock,
     blockAds,
     playbackRate,
     playbackQuality,
+    loopVideo,
     disableAutoplay,
     miniPlayer,
     pictureInPicture,
@@ -161,6 +168,11 @@ const getContentSettingsSnapshot = () => {
     translateComments: !isWeb && translateComments && Boolean(translationTargetLanguage),
     replaceWatchNavigation,
     captionStyle: useSystemCaptionStyle ? getSystemCaptionStyle() : null,
+    // iOS takes the lock screen buttons from the page (content/ios-media-session.ts).
+    showMediaNotificationPrevButton,
+    showMediaNotificationNextButton,
+    showMediaNotificationRewindButton,
+    showMediaNotificationForwardButton,
   }
 }
 
@@ -184,6 +196,13 @@ const DesktopTabView: React.FC<{
   const hideShorts = useValue(settings$.hideShorts)
   const preferH264 = useValue(settings$.preferH264)
   const clickbaitThumbnail = useValue(settings$.clickbaitThumbnail)
+
+  const reloadForUserAgent = useCallback(() => {
+    const webview = webviewRef.current
+    if (!webview || !readyRef.current || !isActive || webview.getUserAgent() === userAgent) return
+
+    void webview.loadURL(webview.getURL(), { userAgent }).catch(() => undefined)
+  }, [isActive, userAgent])
 
   const syncUserStylesToWebview = useCallback(() => {
     if (!readyRef.current) return
@@ -229,6 +248,14 @@ const DesktopTabView: React.FC<{
   }, [index])
 
   useEffect(() => {
+    taskbarControls.registerTabWebview(tab.id, webviewRef.current)
+    taskbarControls.setTabUrl(tab.id, initialUrlRef.current)
+    return () => {
+      taskbarControls.removeTab(tab.id)
+    }
+  }, [tab.id])
+
+  useEffect(() => {
     if (!isActive || !webviewRef.current) {
       return
     }
@@ -257,8 +284,12 @@ const DesktopTabView: React.FC<{
         return
       }
     } catch {}
-    webview.src = tab.url
-  }, [tab.url])
+    if (readyRef.current) {
+      void webview.loadURL(tab.url, { userAgent }).catch(() => undefined)
+    } else {
+      webview.src = tab.url
+    }
+  }, [tab.url, userAgent])
 
   useEffect(() => {
     const webview = webviewRef.current
@@ -290,6 +321,7 @@ const DesktopTabView: React.FC<{
       syncBlocklistToWebview()
       syncSettingsToWebview()
       refreshCanGoBack()
+      reloadForUserAgent()
     }
     const onStartLoading = () => tabs$.setTabLoading(true, index)
     const onStopLoading = () => tabs$.setTabLoading(false, index)
@@ -306,9 +338,23 @@ const DesktopTabView: React.FC<{
       }
       refreshCanGoBack()
     }
-    const onIpcMessage = (e: { channel: string; args: any[] }) =>
+    const onDidNavigate = (e: { url: string }) => {
+      onNavigate(e)
+      taskbarControls.setTabUrl(tab.id, e.url, { resetPlayback: true })
+    }
+    const onDidNavigateInPage = (e: { url: string }) => {
+      onNavigate(e)
+      taskbarControls.setTabUrl(tab.id, e.url)
+    }
+    const onIpcMessage = (e: { channel: string; args: any[] }) => {
+      // Play and pause flush this right away, so it is enough to track the
+      // state; the webview's media-paused also fires for feed previews.
+      if (e.channel === 'playback') {
+        taskbarControls.reportTabPlayback(tab.id, Boolean(e.args[0]?.playing), Boolean(e.args[0]?.videoId))
+      }
       // Tabs play independently, so the Discord presence has to know which one this came from.
       onMessage(e.channel, e.channel === 'playback' ? { ...e.args[0], source: tab.id } : e.args[0])
+    }
     const onFavicon = (e: { favicons: string[] }) => {
       tabs$.setTabMeta({ title: webview.getTitle(), icon: e.favicons.at(-1) }, index)
     }
@@ -322,8 +368,8 @@ const DesktopTabView: React.FC<{
     webview.addEventListener('did-finish-load', onStopLoading)
     webview.addEventListener('did-fail-load', onStopLoading)
     webview.addEventListener('did-fail-provisional-load', onStopLoading)
-    webview.addEventListener('did-navigate', onNavigate)
-    webview.addEventListener('did-navigate-in-page', onNavigate)
+    webview.addEventListener('did-navigate', onDidNavigate)
+    webview.addEventListener('did-navigate-in-page', onDidNavigateInPage)
     webview.addEventListener('ipc-message', onIpcMessage)
     webview.addEventListener('page-favicon-updated', onFavicon)
     webview.addEventListener('page-title-updated', onTitle)
@@ -335,8 +381,8 @@ const DesktopTabView: React.FC<{
       webview.removeEventListener('did-finish-load', onStopLoading)
       webview.removeEventListener('did-fail-load', onStopLoading)
       webview.removeEventListener('did-fail-provisional-load', onStopLoading)
-      webview.removeEventListener('did-navigate', onNavigate)
-      webview.removeEventListener('did-navigate-in-page', onNavigate)
+      webview.removeEventListener('did-navigate', onDidNavigate)
+      webview.removeEventListener('did-navigate-in-page', onDidNavigateInPage)
       webview.removeEventListener('ipc-message', onIpcMessage)
       webview.removeEventListener('page-favicon-updated', onFavicon)
       webview.removeEventListener('page-title-updated', onTitle)
@@ -349,17 +395,24 @@ const DesktopTabView: React.FC<{
     isActive,
     onMessage,
     refreshCanGoBack,
+    reloadForUserAgent,
     syncBlocklistToWebview,
     syncSettingsToWebview,
     syncUserStylesToWebview,
+    tab.id,
     toggleShorts,
   ])
+
+  useEffect(() => {
+    reloadForUserAgent()
+  }, [reloadForUserAgent])
 
   useObserveEffect(settings$.hideShorts, ({ value }) => toggleShorts(value))
   useObserveEffect(settings$.sponsorBlock, () => syncSettingsToWebview())
   useObserveEffect(settings$.blockAds, () => syncSettingsToWebview())
   useObserveEffect(settings$.playbackRate, () => syncSettingsToWebview())
   useObserveEffect(settings$.playbackQuality, () => syncSettingsToWebview())
+  useObserveEffect(settings$.loopVideo, () => syncSettingsToWebview())
   useObserveEffect(settings$.disableAutoplay, () => syncSettingsToWebview())
   useObserveEffect(settings$.miniPlayer, () => syncSettingsToWebview())
   useObserveEffect(settings$.pictureInPicture, () => syncSettingsToWebview())
@@ -400,7 +453,13 @@ export const MainPageContent: React.FC<{ contentJs: string }> = ({ contentJs }) 
   useWebviewFocusReturn()
   const tabs = useValue(tabs$.tabs)
   const activeTabIndex = useValue(tabs$.activeTabIndex)
+  const activeTabId = tabs[activeTabIndex]?.id
   const activePageUrl = useValue(tabs$.activePageUrl)
+  useEffect(() => {
+    if (isWeb) {
+      taskbarControls.setActiveTab(activeTabId)
+    }
+  }, [activeTabId])
   const currentPageUrl = isWeb ? activePageUrl : pageUrl
   const nativeRef = useRef<typeof NouTubeViewModule>(null)
   const playerRef = useRef<typeof NouTubeViewModule>(null)
@@ -479,7 +538,7 @@ export const MainPageContent: React.FC<{ contentJs: string }> = ({ contentJs }) 
     `window.NouTubeBlocklist = ${JSON.stringify(getBlocklistSnapshot(blocklistState))};` +
     `window.NouTubeDownloads = ${isIos ? 'false' : 'true'};`
   const userAgent = resolveUserAgent(
-    isIos ? 'ios' : isWeb ? window.electron.process.platform : 'android',
+    isIos ? 'ios' : isWeb ? 'web' : 'android',
     customUserAgent,
     desktopMode,
   )
@@ -602,17 +661,21 @@ export const MainPageContent: React.FC<{ contentJs: string }> = ({ contentJs }) 
     }
     // Start straight on the last playing video with its position in the url:
     // loading home first and letting the page restore itself loads twice, the
-    // first time from 0.
-    const lastPlaying = settings$.restoreOnStart.get() ? getLastPlaying() : undefined
+    // first time from 0. An unfinished queue takes precedence over the last
+    // playing video when both settings are on.
+    const queueUrl = settings$.openQueueOnLaunch.get() ? getQueueLaunchUrl() : undefined
+    const startUrl = queueUrl ?? (settings$.restoreOnStart.get() ? getLastPlaying()?.url : undefined)
     const home = isYTMusic ? 'https://music.youtube.com' : 'https://m.youtube.com'
-    if (lastPlaying) {
+    if (startUrl) {
       restored = true
-      const url = normalizeUrl(lastPlaying.url)
+      const url = normalizeUrl(startUrl)
       // In the split view the restored video belongs to the player, and the
-      // browsing webview still needs a page of its own to come back to.
+      // browsing webview still needs a page of its own to come back to. Only
+      // youtube.com videos reach the player, and YouTube Music on the browsing
+      // side would close it (see setSplitPageUrl), so that page is YouTube.
       if (isSplitWatchEnabled() && isWatchUrl(url)) {
         skipFirstUrlObserve.current = true
-        ui$.url.set(home)
+        ui$.url.set('https://m.youtube.com')
         openInPlayer(url)
         return
       }
@@ -756,13 +819,7 @@ export const MainPageContent: React.FC<{ contentJs: string }> = ({ contentJs }) 
                 : currentPageUrl
           const hasPlaylistParam = endedUrl.includes('list=')
           if (manualNext || !hasPlaylistParam) {
-            // Skipping counts as finished too, or the resume point would pull
-            // every later skip back to the queue video that was skipped.
-            trackQueueEnded(endedUrl)
-            const nextUrl = getNextQueueUrl(endedUrl, {
-              resumeUnrelated: manualNext || !settings$.disableAutoplay.get(),
-              ...(manualNext && data?.ytMusic === true ? { ytMusic: true } : {}),
-            })
+            const nextUrl = advanceQueue(endedUrl, { manual: manualNext, ytMusic: data?.ytMusic === true })
             if (nextUrl) {
               if (isWeb) {
                 tabs$.updateTabUrl(nextUrl)
@@ -982,6 +1039,7 @@ export const MainPageContent: React.FC<{ contentJs: string }> = ({ contentJs }) 
   useObserveEffect(settings$.blockAds, () => syncSettingsToWebview())
   useObserveEffect(settings$.playbackRate, () => syncSettingsToWebview())
   useObserveEffect(settings$.playbackQuality, () => syncSettingsToWebview())
+  useObserveEffect(settings$.loopVideo, () => syncSettingsToWebview())
   useObserveEffect(settings$.disableAutoplay, () => syncSettingsToWebview())
   useObserveEffect(settings$.miniPlayer, () => syncSettingsToWebview())
   useObserveEffect(settings$.pictureInPicture, () => syncSettingsToWebview())
@@ -991,6 +1049,10 @@ export const MainPageContent: React.FC<{ contentJs: string }> = ({ contentJs }) 
   useObserveEffect(settings$.translateComments, () => syncSettingsToWebview())
   useObserveEffect(settings$.translationTargetLanguage, () => syncSettingsToWebview())
   useObserveEffect(settings$.useSystemCaptionStyle, () => syncSettingsToWebview())
+  useObserveEffect(settings$.showMediaNotificationPrevButton, () => syncSettingsToWebview())
+  useObserveEffect(settings$.showMediaNotificationNextButton, () => syncSettingsToWebview())
+  useObserveEffect(settings$.showMediaNotificationRewindButton, () => syncSettingsToWebview())
+  useObserveEffect(settings$.showMediaNotificationForwardButton, () => syncSettingsToWebview())
   useObserveEffect(queue$.bookmarks, () => syncSettingsToWebview())
 
   // Track whether Android runs us on a desktop-class screen. The manual
@@ -1024,7 +1086,7 @@ export const MainPageContent: React.FC<{ contentJs: string }> = ({ contentJs }) 
   // reload once the prop has been handed over.
   const previousUserAgentRef = useRef(userAgent)
   useEffect(() => {
-    if (previousUserAgentRef.current == userAgent) {
+    if (isWeb || previousUserAgentRef.current == userAgent) {
       return
     }
     previousUserAgentRef.current = userAgent

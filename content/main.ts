@@ -5,7 +5,7 @@ import { installClickbaitThumbnails } from './clickbait'
 import { injectCSS } from './css'
 import { initNouTube } from './noutube'
 import { handleMutations, handleVideoPlayer } from './player'
-import { emit, isYTMusic } from './utils'
+import { emit, isYTMusic, whenRootReady } from './utils'
 import { handleDialogs } from './dialogs'
 import { handleMenu } from './menu'
 import { pinchToZoom } from './pinch'
@@ -19,6 +19,7 @@ import { installIOSFullscreen } from './ios-fullscreen'
 import { installSystemCaptionStyle } from './captions'
 import { installEncodedAuthorNameFix } from './author-names'
 import { guardMediaSessionHandlers, installBackgroundGuard } from './background-guard'
+import { installIOSMediaSession } from './ios-media-session'
 import { installSplitView, navigateWatch, setMuted, setNativeMini } from './split-view'
 import { installPlayerGestures } from './player-gestures'
 // YTPremium
@@ -48,8 +49,9 @@ try {
   }
 
   window.NouTube = initNouTube()
+  installIOSMediaSession()
   installIOSFullscreen()
-  if ((window as any).NouTubeNoAdRequests) installNoAdWatchLinks()
+  if ((window as any).NouTubeNoAdRequests) installNoAdWatchLinks(navigateWatch)
   ;(window.NouTube as any).setMuted = setMuted
   ;(window.NouTube as any).setNativeMini = setNativeMini
   ;(window.NouTube as any).navigateWatch = navigateWatch
@@ -62,19 +64,12 @@ try {
     intercept()
   }
 
-  if (document.documentElement) {
+  whenRootReady(() => {
     injectCSS()
     installSystemCaptionStyle()
     emit('onload')
     initObserver()
-  } else {
-    document.addEventListener('DOMContentLoaded', () => {
-      injectCSS()
-      installSystemCaptionStyle()
-      emit('onload')
-      initObserver()
-    })
-  }
+  })
 
   // YouTube pauses playback with a "Continue watching?" prompt once _lact goes
   // stale for hours. Refreshing it every minute keeps the session active for
@@ -114,7 +109,13 @@ async function initObserver() {
     installBackgroundGuard()
   }
 
-  pinchToZoom()
+  // The viewport tag it rewrites is in a <head> that is not parsed yet when
+  // this runs at document start.
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', pinchToZoom, { once: true })
+  } else {
+    pinchToZoom()
+  }
 }
 
 function installDoubleTapGestures() {

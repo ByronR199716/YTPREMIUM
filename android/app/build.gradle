@@ -103,10 +103,10 @@ android {
         applicationId 'ec.ytpremium.app'
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 91
-        versionName "0.7.11"
-// @generated begin expo-localization-supported-locales - expo prebuild (DO NOT MODIFY) sync-fefc0efb7190274e8806633196c4a475fee8245b
-        resourceConfigurations += ["b+en", "b+de", "b+es", "b+fr", "b+gl", "b+in", "b+it", "b+ja", "b+pl", "b+pt", "b+pt+BR", "b+ru", "b+tr", "b+uk", "b+vi", "b+zh+Hans", "zh-rCN", "b+zh+Hant", "zh-rTW", "zh-rHK"]
+        versionCode 92
+        versionName "0.7.12"
+// @generated begin expo-localization-supported-locales - expo prebuild (DO NOT MODIFY) sync-92e116f13c5749ba02408b7a20687ccf6d5023de
+        resourceConfigurations += ["b+en", "b+ar", "b+de", "b+el", "b+es", "b+et", "b+fr", "b+gl", "b+hu", "b+in", "b+it", "b+ja", "b+ko", "b+lv", "b+nl", "b+pl", "b+pt", "b+pt+BR", "b+ru", "b+sv", "b+th", "b+tr", "b+uk", "b+vi", "b+zh+Hans", "zh-rCN", "b+zh+Hant", "zh-rTW", "zh-rHK"]
 // @generated end expo-localization-supported-locales
 
         buildConfigField "String", "REACT_NATIVE_RELEASE_LEVEL", "\"${findProperty('reactNativeReleaseLevel') ?: 'stable'}\""

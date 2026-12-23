@@ -378,6 +378,16 @@ export const SettingsPreferencesContent = () => {
           {nIf(
             !isWeb,
             <SettingsToggleRow
+              label={t('settings.openQueueOnLaunch')}
+              description={t('settings.openQueueOnLaunchHint')}
+              icon="play-circle"
+              value={settings.openQueueOnLaunch}
+              onPress={() => settings$.openQueueOnLaunch.set(!settings.openQueueOnLaunch)}
+            />,
+          )}
+          {nIf(
+            !isWeb,
+            <SettingsToggleRow
               label={t('settings.pullToRefresh')}
               icon="refresh"
               value={settings.pullToRefreshEnabled}
@@ -870,6 +880,16 @@ export const SettingsAppearanceContent = () => {
               onPress={() => settings$.showStarButtonInHeader.set(!settings.showStarButtonInHeader)}
             />
             {nIf(
+              !isIos || 'downloadVideo' in NouTubeViewModule,
+              <SettingsToggleRow
+                label={t('settings.showDownloadButtonInHeader')}
+                icon="download"
+                value={settings.showDownloadButtonInHeader}
+                onPress={() => settings$.showDownloadButtonInHeader.set(!settings.showDownloadButtonInHeader)}
+                isLast={isAndroid && !settings.feedsEnabled}
+              />,
+            )}
+            {nIf(
               !isAndroid,
               <>
                 <SettingsToggleRow
@@ -899,10 +919,7 @@ export const SettingsAppearanceContent = () => {
                 }}
               />,
             )}
-            {nIf(
-              !isWeb && settings.feedsEnabled,
-              <FeedNotificationsToggle />,
-            )}
+            {nIf(!isWeb && settings.feedsEnabled, <FeedNotificationsToggle isLast={isAndroid} />)}
             {nIf(
               isIos,
               <>
@@ -937,37 +954,38 @@ export const SettingsAppearanceContent = () => {
                 />
               </>,
             )}
-            <SettingsToggleRow
-              label="Show playback speed control"
-              icon="speed"
-              value={settings.showPlaybackSpeedControl}
-              onPress={() => settings$.showPlaybackSpeedControl.set(!settings.showPlaybackSpeedControl)}
-            />
-            <SettingsToggleRow
-              label="Show video quality control"
-              icon="high-quality"
-              value={settings.showPlaybackQualityControl}
-              onPress={() => settings$.showPlaybackQualityControl.set(!settings.showPlaybackQualityControl)}
-              isLast={!hasSleepTimerNativeSupport()}
-            />
             {nIf(
-              hasSleepTimerNativeSupport(),
-              <SettingsToggleRow
-                label={t('settings.showSleepTimerButtonInHeader')}
-                icon="bedtime"
-                value={settings.showSleepTimerButtonInHeader}
-                onPress={() => settings$.showSleepTimerButtonInHeader.set(!settings.showSleepTimerButtonInHeader)}
-                isLast
-              />,
+              !isAndroid,
+              <>
+                <SettingsToggleRow
+                  label={t('settings.showLoopButtonInHeader')}
+                  icon="repeat"
+                  value={settings.showLoopButtonInHeader}
+                  onPress={() => settings$.showLoopButtonInHeader.set(!settings.showLoopButtonInHeader)}
+                />
+                <SettingsToggleRow
+                  label="Show playback speed control"
+                  icon="speed"
+                  value={settings.showPlaybackSpeedControl}
+                  onPress={() => settings$.showPlaybackSpeedControl.set(!settings.showPlaybackSpeedControl)}
+                />
+                <SettingsToggleRow
+                  label="Show video quality control"
+                  icon="high-quality"
+                  value={settings.showPlaybackQualityControl}
+                  onPress={() => settings$.showPlaybackQualityControl.set(!settings.showPlaybackQualityControl)}
+                  isLast
+                />
+              </>,
             )}
           </View>
         </SettingsSection>
       </View>
 
       {nIf(
-        isAndroid,
+        isAndroid || isIos,
         <View className="mt-8">
-          <SettingsSection label={t('settings.mediaNotificationButtons')}>
+          <SettingsSection label={t(isIos ? 'settings.lockScreenButtons' : 'settings.mediaNotificationButtons')}>
             <View className={surfaceCls}>
               <SettingsToggleRow
                 label={t('settings.showMediaNotificationPrevButton')}
@@ -996,27 +1014,35 @@ export const SettingsAppearanceContent = () => {
                 onPress={() =>
                   settings$.showMediaNotificationForwardButton.set(!settings.showMediaNotificationForwardButton)
                 }
+                isLast={isIos}
               />
-              <SettingsToggleRow
-                label={t('settings.showMediaNotificationSpeedButton')}
-                icon="speed"
-                value={settings.showMediaNotificationSpeedButton}
-                onPress={() =>
-                  settings$.showMediaNotificationSpeedButton.set(!settings.showMediaNotificationSpeedButton)
-                }
-              />
-              <SettingsToggleRow
-                label={t('settings.showMediaNotificationCloseButton')}
-                icon="close"
-                value={settings.showMediaNotificationCloseButton}
-                onPress={() =>
-                  settings$.showMediaNotificationCloseButton.set(!settings.showMediaNotificationCloseButton)
-                }
-                isLast
-              />
+              {nIf(
+                isAndroid,
+                <>
+                  <SettingsToggleRow
+                    label={t('settings.showMediaNotificationSpeedButton')}
+                    icon="speed"
+                    value={settings.showMediaNotificationSpeedButton}
+                    onPress={() =>
+                      settings$.showMediaNotificationSpeedButton.set(!settings.showMediaNotificationSpeedButton)
+                    }
+                  />
+                  <SettingsToggleRow
+                    label={t('settings.showMediaNotificationCloseButton')}
+                    icon="close"
+                    value={settings.showMediaNotificationCloseButton}
+                    onPress={() =>
+                      settings$.showMediaNotificationCloseButton.set(!settings.showMediaNotificationCloseButton)
+                    }
+                    isLast
+                  />
+                </>,
+              )}
             </View>
             <NouText className="mt-2 px-1 text-sm leading-5 text-zinc-600 dark:text-zinc-400">
-              {t('settings.mediaNotificationButtonsHint', { selected: mediaNotificationButtonCount })}
+              {isIos
+                ? t('settings.lockScreenButtonsHint')
+                : t('settings.mediaNotificationButtonsHint', { selected: mediaNotificationButtonCount })}
             </NouText>
           </SettingsSection>
         </View>,
@@ -1395,7 +1421,7 @@ export const SettingsTransferContent: React.FC<{
   )
 }
 
-const FeedNotificationsToggle = () => {
+const FeedNotificationsToggle: React.FC<{ isLast?: boolean }> = ({ isLast }) => {
   const enabled = useValue(settings$.feedNotificationsEnabled)
   const [busy, setBusy] = useState(false)
   const toggle = async () => {
@@ -1417,6 +1443,7 @@ const FeedNotificationsToggle = () => {
       icon="notifications-none"
       value={enabled}
       onPress={() => void toggle()}
+      isLast={isLast}
     />
   )
 }

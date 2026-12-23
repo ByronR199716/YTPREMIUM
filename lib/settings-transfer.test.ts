@@ -27,7 +27,7 @@ describe('settings transfer', () => {
     expect(() => parseSettingsBackup('not json')).toThrow('Not a valid JSON file')
     expect(() => parseSettingsBackup('{"kind":"something-else"}')).toThrow('Not a YTPremium settings file')
     expect(() => parseSettingsBackup(JSON.stringify({ kind: SETTINGS_BACKUP_KIND }))).toThrow(
-      'Unsupported NouTube settings file version',
+      'Unsupported YTPremium settings file version',
     )
     expect(() =>
       parseSettingsBackup(JSON.stringify({ kind: SETTINGS_BACKUP_KIND, version: 2, settings: {} })),

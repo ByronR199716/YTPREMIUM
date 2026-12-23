@@ -1,7 +1,7 @@
-import { emit } from './utils'
+import { emit, whenRootReady } from './utils'
 import { isWatchUrl } from '../lib/split-watch-url'
 import { installSplitPlayerWindow } from './split-player-window'
-import { findSplitLink } from './split-link'
+import { findSplitLink, routerLinks } from './split-link'
 import { noAdWatchUrl } from '../lib/no-ad-request'
 
 // Page half of the split watch view (see lib/split-view.ts). Two webviews are
@@ -177,6 +177,7 @@ export function navigateWatch(url: string) {
     const anchor = document.createElement('a')
     anchor.href = target.href
     anchor.style.display = 'none'
+    routerLinks.add(anchor)
     document.body.appendChild(anchor)
     anchor.click()
     anchor.remove()
@@ -250,18 +251,23 @@ const miniCss = `
   }
 `
 
+let nativeMini = false
+
 export function setNativeMini(enabled: boolean) {
+  nativeMini = Boolean(enabled)
+  // Applies the latest mode, should it change while the root is awaited.
+  whenRootReady(() => applyNativeMini(nativeMini))
+}
+
+function applyNativeMini(enabled: boolean) {
   const root = document.documentElement
-  if (!root) {
-    return
-  }
   if (enabled && !document.getElementById(MINI_STYLE_ID)) {
     const style = document.createElement('style')
     style.id = MINI_STYLE_ID
     style.textContent = miniCss
     ;(document.head || root).appendChild(style)
   }
-  root.classList.toggle(MINI_CLASS, Boolean(enabled))
+  root.classList.toggle(MINI_CLASS, enabled)
   // The player only recomputes its layout when it thinks the window moved.
   try {
     window.dispatchEvent(new Event('resize'))
@@ -294,9 +300,12 @@ function applyMute() {
 export function setMuted(next: boolean) {
   muted = Boolean(next)
   applyMute()
-  if (muted && !muteObserver) {
-    muteObserver = new MutationObserver(() => applyMute())
-    muteObserver.observe(document.documentElement, { childList: true, subtree: true })
+  if (muted) {
+    whenRootReady(() => {
+      if (!muted || muteObserver) return
+      muteObserver = new MutationObserver(() => applyMute())
+      muteObserver.observe(document.documentElement, { childList: true, subtree: true })
+    })
   } else if (!muted && muteObserver) {
     muteObserver.disconnect()
     muteObserver = null
@@ -469,11 +478,7 @@ function installMiniplayerGuard() {
     )
   }
 
-  if (document.documentElement) {
-    start()
-  } else {
-    document.addEventListener('DOMContentLoaded', start, { once: true })
-  }
+  whenRootReady(start)
 }
 
 export function installSplitView() {
@@ -500,11 +505,7 @@ export function installSplitView() {
     const muteWarmup = () => {
       if (isPlayerWarmup()) setMuted(true)
     }
-    if (document.documentElement) {
-      muteWarmup()
-    } else {
-      document.addEventListener('DOMContentLoaded', muteWarmup, { once: true })
-    }
+    whenRootReady(muteWarmup)
   }
 
   // A load inside the mini player -- the queue advancing, say -- starts the

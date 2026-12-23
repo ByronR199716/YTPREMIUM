@@ -52,6 +52,8 @@ declare class NouTubeViewModule extends NativeModule {
     edgeColor?: number | null
   }
   isSystemDesktopMode(): boolean
+  /* Android only: the Chromium major version of the system WebView. */
+  getWebViewChromeVersion?(): number | null
   /* YTPremium: identificador estable y nombre del dispositivo (solo Android). */
   getAccessDevice(): { id: string; name: string }
   /* YTPremium: aviso de nueva versión (solo Android). */

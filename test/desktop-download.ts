@@ -22,6 +22,7 @@ mock.module('main/lib/proxy.js', () => ({ applyProxy() {}, getProxyUrl: () => nu
 mock.module('main/lib/discord.js', () => ({
   discordLogin() {}, discordLogout() {}, getDiscordStatus() {}, setDiscordPlayback() {}, setDiscordPresence() {},
 }))
+mock.module('main/lib/thumbar.js', () => ({ setTaskbarControls() {} }))
 mock.module('main/lib/auto-update.js', () => ({
   isUpdateSupported: false, checkForUpdate() {}, quitAndInstall() {},
 }))
@@ -31,6 +32,7 @@ mock.module('main/lib/ytdlp.js', () => ({
     return '/missing/noutube-test-yt-dlp'
   },
   updateYtDlp() {},
+  canEmbedOpusThumbnail: () => true,
 }))
 mock.module('../desktop/src/main/ipc/ui', () => ({
   uiClient: { downloadProgress(payload: { done: boolean }) {

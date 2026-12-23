@@ -333,8 +333,17 @@ internal class NouYtDlp(private val context: Context) {
       // yt-dlp copies the existing Opus stream into an Ogg container.
       request.addOption("--extract-audio")
       request.addOption("--audio-format", "opus")
+      // Cover art in Ogg needs mutagen, which the bundled Python ships.
+      request.addOption("--add-metadata")
+      request.addOption("--embed-thumbnail")
     } else if (isCuratedFormat) {
       request.addOption("--merge-output-format", "mp4")
+    }
+    if (isMp3 || isOpus) {
+      // Most videos have no album, and Android's media library then groups every file of a
+      // folder into one album that shows the first file's cover. Fall back to the title so
+      // each download keeps its own cover.
+      request.addOption("--parse-metadata", "%(album,title)s:%(meta_album)s")
     }
     var lastLine = ""
 

@@ -9,6 +9,7 @@ import {
   transformSearchResponse,
 } from '@/lib/intercept'
 import { transformWatchResponseStream } from '@/lib/watch-response-stream'
+import { watchAdWait } from './ad-wait'
 import { noAdFetchArgs, noAdRequestBody } from './no-ad-request'
 
 const adsBlocked = () => window.NouTube?.getSettings?.()?.blockAds !== false
@@ -19,10 +20,28 @@ const playerOptions = () => ({
   blockAds: adsBlocked(),
 })
 
+// Once the page has run its own `var ytInitial...`, the global can no longer be
+// redefined. That must not throw: everything after it, the fetch and XHR filters
+// and the injected CSS included, would be lost for the whole document (#489).
+function hookGlobal(name: string, descriptor: { get(): any; set(value: any): void; configurable: true }) {
+  try {
+    Object.defineProperty(window, name, descriptor)
+  } catch (error) {
+    console.error('NouScript hookGlobal:', error)
+    // Too late to hook, but what is already there can still be filtered: an
+    // object in place, a JSON string by writing the result back.
+    const value = (window as any)[name]
+    if (!value) return
+    descriptor.set(value)
+    const filtered = descriptor.get()
+    if (filtered !== value) (window as any)[name] = filtered
+  }
+}
+
 export function intercept() {
   // Intercept initial page data (server-rendered in script tags)
   let initialData = (window as any).ytInitialData
-  Object.defineProperty(window, 'ytInitialData', {
+  hookGlobal('ytInitialData', {
     get() {
       return initialData
     },
@@ -53,7 +72,7 @@ export function intercept() {
     return value
   }
   let initialPlayerResponse = filterInitialPlayerResponse((window as any).ytInitialPlayerResponse)
-  Object.defineProperty(window, 'ytInitialPlayerResponse', {
+  hookGlobal('ytInitialPlayerResponse', {
     get() {
       return initialPlayerResponse
     },
@@ -66,7 +85,7 @@ export function intercept() {
   // The first batch of the Shorts feed is server-rendered too, as a JSON string
   // the page parses itself.
   let initialReelSequence = (window as any).ytInitialReelWatchSequenceResponse
-  Object.defineProperty(window, 'ytInitialReelWatchSequenceResponse', {
+  hookGlobal('ytInitialReelWatchSequenceResponse', {
     get() {
       return initialReelSequence
     },
@@ -95,10 +114,18 @@ export function intercept() {
   window.fetch = async (...args) => {
     const request = args[0]
     const url = request instanceof Request ? request.url : request.toString()
-    let res = await winFetch(...((window as any).NouTubeNoAdRequests && adsBlocked() ? await noAdFetchArgs(args) : args))
+    const noAds = (window as any).NouTubeNoAdRequests && adsBlocked()
     // Relative to the page, as fetch itself resolves it: without a base a relative
     // url throws here and turns a response that arrived fine into a rejection.
-    const match = new URL(url, location.origin).pathname.match(RE_INTERCEPT)
+    const parsed = new URL(url, location.origin)
+    const { pathname } = parsed
+    if (noAds && pathname === '/videoplayback') {
+      const watch = watchAdWait(parsed)
+      const media = await winFetch(...args)
+      return watch ? watch(media) : media
+    }
+    let res = await winFetch(...(noAds ? await noAdFetchArgs(args) : args))
+    const match = pathname.match(RE_INTERCEPT)
     const blocklist = window.NouTube?.getBlocklist?.()
     const settings = window.NouTube?.getSettings?.()
     const options = {
