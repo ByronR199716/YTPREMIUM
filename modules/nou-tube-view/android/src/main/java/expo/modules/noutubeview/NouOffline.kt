@@ -47,6 +47,17 @@ object NouOffline {
     return Uri.fromFile(target)
   }
 
+  /** true: hay internet comprobado; false: sin internet; null: no se sabe. */
+  fun isOnline(context: Context): Boolean? = try {
+    val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
+    val caps = cm.activeNetwork?.let { cm.getNetworkCapabilities(it) }
+    caps != null &&
+      caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+      caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+  } catch (_: Throwable) {
+    null
+  }
+
   private fun isFileUri(uri: Uri) = uri.scheme == "file"
 
   private fun thumbFile(context: Context, key: String): File {

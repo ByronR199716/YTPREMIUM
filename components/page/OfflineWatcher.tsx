@@ -4,7 +4,7 @@ import { checkConnection } from '@/lib/offline'
 
 /**
  * YTPremium: revisa la conexión al abrir la app y cada 3 s mientras está en pantalla.
- * Sin internet al abrir → "Mis descargas". Cuando vuelve → aviso y se recarga la página.
+ * Sin internet al abrir, o al volver a la app → "Mis descargas". Cuando vuelve → aviso y se recarga la página.
  */
 export const OfflineWatcher = () => {
   useEffect(() => {
@@ -12,7 +12,13 @@ export const OfflineWatcher = () => {
     const timer = setInterval(() => {
       if (AppState.currentState === 'active') checkConnection()
     }, 3000)
-    const sub = AppState.addEventListener('change', (state) => state === 'active' && checkConnection())
+    let left = false
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'background') left = true
+      if (state !== 'active') return
+      checkConnection(left)
+      left = false
+    })
     return () => {
       clearInterval(timer)
       sub.remove()

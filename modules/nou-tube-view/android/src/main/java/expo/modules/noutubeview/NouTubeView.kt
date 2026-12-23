@@ -629,6 +629,7 @@ class NouTubeView(context: Context, appContext: AppContext) : ExpoView(context, 
 
           override fun onPageFinished(view: WebView, url: String) {
             swipeRefreshLayout.isRefreshing = false
+            showLoadedPage()
             if (!hasLoadError) {
               clearLoadScript()
               loadRetryCount = 0
@@ -649,6 +650,9 @@ class NouTubeView(context: Context, appContext: AppContext) : ExpoView(context, 
               return
             }
             hasLoadError = true
+            // YTPremium: que nunca se vea la página de error de Android; debajo queda el fondo
+            // de la app y encima, si toca, PageLoadError. Vuelve a verse en showLoadedPage().
+            webView.alpha = 0f
             val url = request.url.toString()
             // loadUrl can only re-issue a GET: replaying a form post as a bodyless GET
             // would hit a login or subscribe endpoint with the wrong request entirely.
@@ -658,10 +662,18 @@ class NouTubeView(context: Context, appContext: AppContext) : ExpoView(context, 
               loadRetryCount++
               loadRetryUrl = url
               retryHandler.postDelayed({ webView.loadUrl(url) }, delay)
+              // YTPremium: sin internet se avisa ya mismo; los reintentos siguen por detrás.
+              val offline = error.description?.contains("INTERNET_DISCONNECTED") == true ||
+                NouOffline.isOnline(context) == false
+              if (offline) emitLoadError(url, error, isSafeMethod)
               return
             }
             loadRetryCount = 0
             loadRetryUrl = null
+            emitLoadError(url, error, isSafeMethod)
+          }
+
+          private fun emitLoadError(url: String, error: WebResourceError, canReload: Boolean) {
             loadErrorShown = true
             emit(
               "load-error",
@@ -670,9 +682,17 @@ class NouTubeView(context: Context, appContext: AppContext) : ExpoView(context, 
                 "code" to error.errorCode,
                 "description" to error.description?.toString().orEmpty(),
                 // The retry button may only re-request this url when it was a GET.
-                "canReload" to isSafeMethod,
+                "canReload" to canReload,
               ),
             )
+          }
+
+          private fun showLoadedPage() {
+            if (!hasLoadError && webView.alpha != 1f) webView.alpha = 1f
+          }
+
+          override fun onPageCommitVisible(view: WebView, url: String) {
+            showLoadedPage()
           }
 
           override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {

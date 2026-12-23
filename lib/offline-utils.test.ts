@@ -6,6 +6,7 @@ import {
   isOfflineError,
   kindOf,
   newFromScan,
+  shouldOpenOnCheck,
   sameFile,
   titleFromFileName,
   upsertOffline,
@@ -70,6 +71,18 @@ describe('offline-utils', () => {
     expect(again[0].title).toBe('nuevo')
     const found = newFromScan(again, [{ uri: 'content://media/external/downloads/1' }, { uri: 'content://media/external/downloads/3' }])
     expect(found.map((x) => x.uri)).toEqual(['content://media/external/downloads/3'])
+  })
+
+  test('shouldOpenOnCheck', () => {
+    // Recién abierta, aunque vaya a restaurar un video.
+    expect(shouldOpenOnCheck({ opening: true, before: null, videoOpen: true })).toBe(true)
+    // Volver a la app sin internet, también si ya se sabía que no había.
+    expect(shouldOpenOnCheck({ opening: true, before: false, videoOpen: false })).toBe(true)
+    expect(shouldOpenOnCheck({ opening: true, before: true, videoOpen: false })).toBe(true)
+    // Con un video abierto, o a mitad de uso, no interrumpe.
+    expect(shouldOpenOnCheck({ opening: true, before: true, videoOpen: true })).toBe(false)
+    expect(shouldOpenOnCheck({ opening: false, before: true, videoOpen: false })).toBe(false)
+    expect(shouldOpenOnCheck({ opening: false, before: false, videoOpen: false })).toBe(false)
   })
 
   test('isOfflineError', () => {
