@@ -124,6 +124,7 @@ const getContentSettingsSnapshot = () => {
     translationTargetLanguage,
     replaceWatchNavigation,
     useSystemCaptionStyle,
+    loopVideo,
   } = settings$.get()
   return {
     sponsorBlock,
@@ -138,6 +139,7 @@ const getContentSettingsSnapshot = () => {
     translateComments: !isWeb && translateComments && Boolean(translationTargetLanguage),
     replaceWatchNavigation,
     captionStyle: useSystemCaptionStyle ? getSystemCaptionStyle() : null,
+    loopVideo,
   }
 }
 
@@ -332,6 +334,7 @@ const DesktopTabView: React.FC<{
   useObserveEffect(settings$.blockAds, () => syncSettingsToWebview())
   useObserveEffect(settings$.playbackRate, () => syncSettingsToWebview())
   useObserveEffect(settings$.playbackQuality, () => syncSettingsToWebview())
+  useObserveEffect(settings$.loopVideo, () => syncSettingsToWebview())
   useObserveEffect(settings$.miniPlayer, () => syncSettingsToWebview())
   useObserveEffect(settings$.pictureInPicture, () => syncSettingsToWebview())
   useObserveEffect(settings$.showDislikes, () => syncSettingsToWebview())
@@ -956,6 +959,7 @@ export const MainPageContent: React.FC<{ contentJs: string }> = ({ contentJs }) 
   useObserveEffect(settings$.blockAds, () => syncSettingsToWebview())
   useObserveEffect(settings$.playbackRate, () => syncSettingsToWebview())
   useObserveEffect(settings$.playbackQuality, () => syncSettingsToWebview())
+  useObserveEffect(settings$.loopVideo, () => syncSettingsToWebview())
   useObserveEffect(settings$.miniPlayer, () => syncSettingsToWebview())
   useObserveEffect(settings$.pictureInPicture, () => syncSettingsToWebview())
   useObserveEffect(settings$.showDislikes, () => syncSettingsToWebview())

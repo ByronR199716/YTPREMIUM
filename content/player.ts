@@ -40,6 +40,26 @@ function getVideoElement(player: any) {
   return video instanceof HTMLVideoElement ? video : null
 }
 
+// NouTube 8ed0604: botón Bucle de la barra. Es el mismo video.loop que pone el "Bucle" del
+// menú de YouTube. YouTube reutiliza el elemento de video y puede reiniciarlo, así que se
+// vuelve a aplicar en cada carga; un video en bucle no termina, así que la cola no avanza.
+// Solo al apagar el botón se quita, para que el "Bucle" propio de YouTube siga funcionando.
+let loopApplied = false
+function applySavedLoop() {
+  if (isYTMusic) return
+  const loop = (window as any).NouTube?.getSettings?.()?.loopVideo === true
+  const video = getVideoElement(null)
+  if (!video || (!loop && !loopApplied)) return
+  video.loop = loop
+  loopApplied = loop
+}
+
+if (typeof window !== 'undefined' && typeof document !== 'undefined') {
+  window.addEventListener('noutube:settings', applySavedLoop)
+  document.addEventListener('loadedmetadata', applySavedLoop, true)
+  document.addEventListener('play', applySavedLoop, true)
+}
+
 function renderFullscreenTitle(title: string) {
   if (!window.isAndroid) {
     return

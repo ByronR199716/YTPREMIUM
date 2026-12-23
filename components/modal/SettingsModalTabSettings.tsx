@@ -739,6 +739,21 @@ export const SettingsAppearanceContent = () => {
               onPress={() => settings$.showReloadButtonInHeader.set(!settings.showReloadButtonInHeader)}
             />
             <SettingsToggleRow
+              label={t('settings.showLoopButtonInHeader')}
+              icon="repeat"
+              value={settings.showLoopButtonInHeader}
+              onPress={() => settings$.showLoopButtonInHeader.set(!settings.showLoopButtonInHeader)}
+            />
+            {nIf(
+              !isIos,
+              <SettingsToggleRow
+                label={t('settings.showDownloadButtonInHeader')}
+                icon="download"
+                value={settings.showDownloadButtonInHeader}
+                onPress={() => settings$.showDownloadButtonInHeader.set(!settings.showDownloadButtonInHeader)}
+              />,
+            )}
+            <SettingsToggleRow
               label={t('settings.showHistoryButtonInHeader')}
               icon="history"
               value={settings.showHistoryButtonInHeader}

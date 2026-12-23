@@ -166,6 +166,12 @@ export const NouHeader: React.FC<{ getNoutube: () => any }> = ({ getNoutube }) =
   }, [activeTab?.canGoBack, activePageUrl, activeTabIndex, getNoutube])
 
   const pageType = getPageType(activePageUrl)
+  const showLoopButtonInHeader = useValue(settings$.showLoopButtonInHeader)
+  const showDownloadButtonInHeader = useValue(settings$.showDownloadButtonInHeader)
+  const loopVideo = useValue(settings$.loopVideo)
+  // YouTube Music tiene su propio botón de repetir. Con el bucle activo el botón se queda,
+  // para que siempre se pueda apagar.
+  const showLoopButton = !isYTMusic && pageType?.type === 'watch' && (loopVideo || showLoopButtonInHeader)
   const showPictureInPictureButton = isIos && (pageType?.type === 'watch' || pageType?.type === 'shorts')
 
   const onToggleHome = () => {
@@ -267,7 +273,8 @@ export const NouHeader: React.FC<{ getNoutube: () => any }> = ({ getNoutube }) =
     Number(showPlaybackQualityControl) +
     Number(showSleepTimerButton) +
     Number(!isYTMusic && queueSize > 0) +
-    Number(pageType?.type === 'watch' || hasDownloads) +
+    Number(showDownloadButtonInHeader && (pageType?.type === 'watch' || hasDownloads)) +
+    Number(showLoopButton) +
     Number(showPictureInPictureButton) +
     Number(showStarButton) +
     Number(pinnedScripts.length > 0)
@@ -486,7 +493,18 @@ export const NouHeader: React.FC<{ getNoutube: () => any }> = ({ getNoutube }) =
           />,
         )}
         {nIf(
-          !isIos && (pageType?.type === 'watch' || hasDownloads),
+          showLoopButton,
+          <MaterialButton
+            name={loopVideo ? 'repeat-one' : 'repeat'}
+            color={loopVideo ? tw('blue-400') : headerControlColor}
+            accessibilityRole="switch"
+            accessibilityState={{ checked: loopVideo }}
+            accessibilityLabel={t('settings.loop')}
+            onPress={() => settings$.loopVideo.set(!loopVideo)}
+          />,
+        )}
+        {nIf(
+          !isIos && showDownloadButtonInHeader && (pageType?.type === 'watch' || hasDownloads),
           <MaterialButton
             name="download"
             color={isDownloading ? tw('blue-400') : headerControlColor}

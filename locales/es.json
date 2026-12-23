@@ -398,7 +398,10 @@
     "blockAds": {
       "label": "Bloquear anuncios",
       "hint": "Desactívalo para permitir los anuncios de YouTube y apoyar a los creadores."
-    }
+    },
+    "loop": "Bucle",
+    "showLoopButtonInHeader": "Mostrar botón Bucle en la barra",
+    "showDownloadButtonInHeader": "Mostrar botón Descargar en la barra"
   },
   "native": {
     "format_bestQuality": "Mejor calidad",

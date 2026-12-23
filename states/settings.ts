@@ -63,6 +63,10 @@ export interface SettingsSnapshot {
   showForwardButtonInHeader: boolean
   showHomeButtonInHeader: boolean
   showHistoryButtonInHeader: boolean
+  /** NouTube 8ed0604: repetir el video (botón Bucle) y qué botones se ven en la barra. */
+  loopVideo: boolean
+  showLoopButtonInHeader: boolean
+  showDownloadButtonInHeader: boolean
   showReloadButtonInHeader: boolean
   showPlaybackSpeedControl: boolean
   showPlaybackQualityControl: boolean
@@ -128,6 +132,15 @@ export const normalizeSettings = <T extends Partial<SettingsSnapshot> | undefine
   }
   if (typeof data.showHistoryButtonInHeader !== 'boolean') {
     data.showHistoryButtonInHeader = false
+  }
+  if (typeof data.loopVideo !== 'boolean') {
+    data.loopVideo = false
+  }
+  if (typeof data.showLoopButtonInHeader !== 'boolean') {
+    data.showLoopButtonInHeader = false
+  }
+  if (typeof data.showDownloadButtonInHeader !== 'boolean') {
+    data.showDownloadButtonInHeader = true
   }
   if (typeof data.showBackButtonInHeader !== 'boolean') {
     data.showBackButtonInHeader = DEFAULT_NAV_BUTTONS
@@ -293,6 +306,10 @@ export const getSettingsSnapshot = (value: Partial<Store> | undefined = settings
     typeof value?.showForwardButtonInHeader === 'boolean' ? value.showForwardButtonInHeader : false,
   showHomeButtonInHeader: Boolean(value?.showHomeButtonInHeader),
   showHistoryButtonInHeader: Boolean(value?.showHistoryButtonInHeader),
+  loopVideo: Boolean(value?.loopVideo),
+  showLoopButtonInHeader: Boolean(value?.showLoopButtonInHeader),
+  showDownloadButtonInHeader:
+    typeof value?.showDownloadButtonInHeader === 'boolean' ? value.showDownloadButtonInHeader : true,
   showReloadButtonInHeader:
     typeof value?.showReloadButtonInHeader === 'boolean' ? value.showReloadButtonInHeader : DEFAULT_NAV_BUTTONS,
   showPlaybackSpeedControl: Boolean(value?.showPlaybackSpeedControl),
@@ -366,6 +383,9 @@ export const settings$ = observable<Store>({
   showForwardButtonInHeader: false,
   showHomeButtonInHeader: false,
   showHistoryButtonInHeader: false,
+  loopVideo: false,
+  showLoopButtonInHeader: false,
+  showDownloadButtonInHeader: true,
   showReloadButtonInHeader: DEFAULT_NAV_BUTTONS,
   showPlaybackSpeedControl: false,
   showPlaybackQualityControl: false,

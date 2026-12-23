@@ -418,7 +418,10 @@
     "preferencesComments": "Comments",
     "sidebar": "Sidebar",
     "preferencesYouTubeHint": "YouTube preferences",
-    "preferencesNouTubeHint": "YTPremium preferences"
+    "preferencesNouTubeHint": "YTPremium preferences",
+    "loop": "Loop",
+    "showLoopButtonInHeader": "Show Loop button in toolbar",
+    "showDownloadButtonInHeader": "Show Download button in toolbar"
   },
   "native": {
     "format_bestQuality": "Best quality",
