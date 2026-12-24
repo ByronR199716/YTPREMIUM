@@ -14,14 +14,19 @@ import { nIf } from '@/lib/utils'
 import { applyPalette, getDynamicPalette } from '@/lib/dynamic-palette'
 import { dynamicPalette$ } from '@/lib/theme'
 import { syncFeedNotificationTask } from '@/lib/feed-notifications'
+import { useWindowControlsInsets } from '@/lib/hooks/useWindowControlsInsets'
+import { useToolbarBesideWindowControls } from '@/lib/hooks/useToolbarBesideWindowControls'
 import { AccessGate } from '@/components/access/AccessGate'
+import { cleanStartKeptTheme } from '@/lib/clean-start'
 
 function RootLayoutContent() {
   const feedsEnabled = useValue(settings$.feedsEnabled)
   const feedNotificationsEnabled = useValue(settings$.feedNotificationsEnabled)
   useEffect(() => {
     const reconcile = () => {
-      void syncFeedNotificationTask().catch((error) => console.error('Feed background task registration failed:', error))
+      void syncFeedNotificationTask().catch((error) =>
+        console.error('Feed background task registration failed:', error),
+      )
     }
     reconcile()
     const subscription = AppState.addEventListener('change', (state) => {
@@ -29,6 +34,12 @@ function RootLayoutContent() {
     })
     return () => subscription.remove()
   }, [feedsEnabled, feedNotificationsEnabled])
+
+  // YTPremium: la limpieza única de la versión nueva no pierde el tema elegido.
+  useEffect(() => {
+    const kept = cleanStartKeptTheme()
+    if (kept) settings$.theme.set(kept)
+  }, [])
 
   useObserveEffect(settings$.theme, ({ value }) => {
     Appearance.setColorScheme?.(value ?? 'unspecified')
@@ -59,13 +70,28 @@ function RootLayoutContent() {
   const colorScheme = useColorScheme()
   const isDark = colorScheme !== 'light'
   const pictureInPicture = useValue(ui$.pictureInPicture)
+  const windowControls = useWindowControlsInsets()
+  const headerHeight = useValue(ui$.headerHeight)
+  // A toolbar beside the iPadOS window controls moves up so its center lines up
+  // with theirs: the controls sit centered in the `top` band below the safe area.
+  // Anything else (bottom or hideable toolbar) starts below them.
+  const toolbarBesideControls = useToolbarBesideWindowControls()
+  const topInset = toolbarBesideControls
+    ? Math.max(0, insets.top - (windowControls.left > 0 ? Math.max(0, (headerHeight - windowControls.top) / 2) : 0))
+    : insets.top + windowControls.top
 
   return (
-    <>
+    <View
+      className={isDark ? 'flex-1 bg-zinc-800' : 'flex-1 bg-zinc-100'}
+      style={{
+        paddingLeft: pictureInPicture ? 0 : insets.left,
+        paddingRight: pictureInPicture ? 0 : insets.right,
+      }}
+    >
       <StatusBar style={isDark ? 'light' : 'dark'} />
       {nIf(
         !pictureInPicture,
-        <View className={isDark ? 'bg-zinc-800' : 'bg-zinc-100'} style={{ height: insets.top, zIndex: 10 }} />,
+        <View className={isDark ? 'bg-zinc-800' : 'bg-zinc-100'} style={{ height: topInset, zIndex: 10 }} />,
       )}
       <AccessGate>
         <Slot />
@@ -74,7 +100,7 @@ function RootLayoutContent() {
         !pictureInPicture,
         <View className={isDark ? 'bg-zinc-800' : 'bg-zinc-100'} style={{ height: insets.bottom }} />,
       )}
-    </>
+    </View>
   )
 }
 

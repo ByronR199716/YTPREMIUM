@@ -6,6 +6,7 @@ import {
   kindOf,
   mediaKey,
   newFromScan,
+  shouldOpenOnCheck,
   thumbnailUrls,
   titleFromFileName,
   upsertOffline,
@@ -214,8 +215,8 @@ export function isOnlineNow(): boolean | null {
 }
 
 /**
- * Abre "Mis descargas" sola, una vez por cada racha sin internet, si hay algo para ver.
- * Si el cliente la cierra, no vuelve a abrirse hasta que regrese el internet.
+ * Abre "Mis descargas" sola, si hay algo para ver. Si el cliente la cierra, no vuelve a abrirse
+ * hasta que salga de la app y entre otra vez, o regrese el internet.
  */
 export function autoOpenOffline(): boolean {
   if (!offlineSupported || offlineUi$.autoOpened.peek() || offlineUi$.open.peek()) return false
@@ -225,14 +226,24 @@ export function autoOpenOffline(): boolean {
   return true
 }
 
-/** Revisa la conexión. `first`: al abrir la app (ahí sí se abre sola sin esperar un error). */
-export function checkConnection(first = false) {
+/** Falló una página: no tapar el video que sigue en el mini reproductor. */
+export function autoOpenOnLoadError() {
+  if (ui$.playerUrl.peek() && ui$.playerMode.peek() === 'mini') return
+  autoOpenOffline()
+}
+
+/** Revisa la conexión. `opening`: la app se acaba de abrir o volvió a la pantalla. */
+export function checkConnection(opening = false) {
   const online = isOnlineNow()
   if (online === null) return
   const before = offlineUi$.online.peek()
   offlineUi$.online.set(online)
   if (!online) {
-    if (first || before === null) autoOpenOffline()
+    if (shouldOpenOnCheck({ opening, before, videoOpen: Boolean(ui$.playerUrl.peek()) })) {
+      // Si ya está abierta cuenta como abierta: al cerrarla no debe volver sola.
+      offlineUi$.autoOpened.set(offlineUi$.open.peek())
+      autoOpenOffline()
+    }
     return
   }
   if (before === false) {

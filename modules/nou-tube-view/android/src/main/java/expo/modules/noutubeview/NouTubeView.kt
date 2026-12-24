@@ -18,7 +18,11 @@ import android.os.Looper
 import android.os.Message
 import android.media.AudioManager
 import android.provider.Settings
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.style.ImageSpan
 import android.util.AttributeSet
+import android.util.TypedValue
 import android.view.ContextMenu
 import android.view.Menu
 import android.view.GestureDetector
@@ -46,6 +50,11 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
+import androidx.webkit.ScriptHandler
+import androidx.webkit.UserAgentMetadata
+import androidx.webkit.WebSettingsCompat
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 import androidx.window.layout.WindowInfoTracker
 import expo.modules.kotlin.AppContext
 import expo.modules.kotlin.viewevent.EventDispatcher
@@ -54,6 +63,8 @@ import java.io.ByteArrayInputStream
 import java.net.URI
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import org.json.JSONObject
+import org.json.JSONTokener
 import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.CoroutineScope
@@ -78,6 +89,9 @@ val VIEW_HOSTS = arrayOf(
   "youtube.com",
   "youtu.be"
 )
+
+// Pages the content script is registered on ahead of time (see registerStartScript).
+private val START_SCRIPT_ORIGINS = setOf("https://youtube.com", "https://*.youtube.com")
 
 // How the page reports a fullscreen entry, see FULLSCREEN_MODE_JS.
 internal const val FULLSCREEN_PORTRAIT_VIDEO = 0
@@ -182,6 +196,53 @@ class NouWebView @JvmOverloads constructor(context: Context, attrs: AttributeSet
     setFocusableInTouchMode(true)
   }
 
+  // The WebView's own client hints, before setUserAgent rewrote them.
+  private var defaultUserAgentMetadata: UserAgentMetadata? = null
+
+  // The user agent string passes for Chrome, but the client hints (Sec-CH-UA and
+  // navigator.userAgentData) would still announce "Android WebView" at the
+  // WebView's own version and give it away. Report the Chrome the string names,
+  // at its version, with the platform and form factor it claims. Any other
+  // string -- a custom one that is not Chrome -- gets the WebView's own hints
+  // back rather than a Chrome identity it does not claim.
+  fun setUserAgent(ua: String) {
+    settings.setUserAgentString(ua)
+    if (!WebViewFeature.isFeatureSupported(WebViewFeature.USER_AGENT_METADATA)) {
+      return
+    }
+    val default = defaultUserAgentMetadata
+      ?: WebSettingsCompat.getUserAgentMetadata(settings).also { defaultUserAgentMetadata = it }
+    val chromeVersion = Regex("""Chrome/(\d+)""").find(ua)?.groupValues?.get(1)
+    if (chromeVersion == null || Regex("""Edg/|OPR/|SamsungBrowser/""").containsMatchIn(ua)) {
+      WebSettingsCompat.setUserAgentMetadata(settings, default)
+      return
+    }
+    // The real build number when the string names the WebView's own version, as
+    // the default one does. Only a custom string can name another.
+    val fullVersion = default.fullVersion?.takeIf { it.substringBefore('.') == chromeVersion }
+      ?: "$chromeVersion.0.0.0"
+    val brands = default.brandVersionList.map { brand ->
+      val builder = UserAgentMetadata.BrandVersion.Builder(brand)
+      when (brand.brand) {
+        "Android WebView" -> builder.setBrand("Google Chrome").setMajorVersion(chromeVersion).setFullVersion(fullVersion)
+        "Chromium" -> builder.setMajorVersion(chromeVersion).setFullVersion(fullVersion)
+        else -> {}
+      }
+      builder.build()
+    }
+    val builder = UserAgentMetadata.Builder(default)
+      .setBrandVersionList(brands)
+      .setFullVersion(fullVersion)
+      .setMobile(ua.contains(" Mobile "))
+    if (!ua.contains("Android")) {
+      // The desktop site asks as Chrome on Linux: no Android version or model.
+      builder.setPlatform(if (ua.contains("Macintosh")) "macOS" else if (ua.contains("Windows")) "Windows" else "Linux")
+        .setPlatformVersion("")
+        .setModel("")
+    }
+    WebSettingsCompat.setUserAgentMetadata(settings, builder.build())
+  }
+
   suspend fun eval(script: String): String? = suspendCancellableCoroutine { cont ->
     evaluateJavascript(script) { result ->
       if (result == "null") {
@@ -205,10 +266,53 @@ class NouTubeView(context: Context, appContext: AppContext) : ExpoView(context, 
 
   private var scriptOnStart = ""
   private var userScriptsOnStart: List<String> = emptyList()
+  // Belongs to the one load it was handed with (see loadUrl), run ahead of
+  // scriptOnStart. React props reach this view on their own schedule, so a
+  // load that needs the page set up a certain way cannot rely on them. Kept
+  // for that url until it finishes cleanly, so the automatic retries of a
+  // failed load (see onReceivedError) start the same way.
+  private var loadScript = ""
+  private var loadScriptUrl: String? = null
+
+  private var startScriptHandler: ScriptHandler? = null
+
+  private fun clearLoadScript() {
+    setLoadScript("", null)
+  }
+
+  private fun setLoadScript(script: String, url: String?) {
+    if (script == loadScript && url == loadScriptUrl) return
+    loadScript = script
+    loadScriptUrl = url
+    registerStartScript()
+  }
+
+  // The content script has to run before any of YouTube's: it filters ads and
+  // Shorts out of the data the page embeds. onPageStarted alone cannot promise
+  // that -- it goes through the UI thread, and the page does not wait when that
+  // is busy (#489) -- so the WebView is handed the script up front and runs it
+  // itself as the document starts.
+  private fun registerStartScript() {
+    if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return
+    startScriptHandler?.remove()
+    startScriptHandler = null
+    if (scriptOnStart.isEmpty()) return
+    val ownLoadScript =
+      loadScriptUrl?.let { "if (location.href === ${JSONObject.quote(it)}) {$loadScript}" }.orEmpty()
+    startScriptHandler =
+      WebViewCompat.addDocumentStartJavaScript(webView, buildStartScript(ownLoadScript), START_SCRIPT_ORIGINS)
+  }
+
+  // Runs once per document, whichever of the two ways gets there first, and
+  // only in the main frame: a registered script reaches YouTube's iframes too.
+  private fun buildStartScript(ownLoadScript: String) =
+    "(function () {if (window !== window.top || window.NouTubeStarted) return;window.NouTubeStarted = true;" +
+      "window.NouTubeToken = '$bridgeToken';window.NouTubeBackground = $isWindowInBackground;" +
+      "$ownLoadScript$scriptOnStart\n})()"
 
   // addJavascriptInterface hands NouTubeI to every frame, ad iframes included,
   // and gives no way to tell them apart. This token is only ever evaluated into
-  // the main frame (see onPageStarted), so cross-origin frames cannot read it
+  // the main frame (see buildStartScript), so cross-origin frames cannot read it
   // and the device-level setters below stay out of their reach.
   private val bridgeToken = UUID.randomUUID().toString()
 
@@ -376,6 +480,19 @@ class NouTubeView(context: Context, appContext: AppContext) : ExpoView(context, 
   }
 
   private fun emitLinkAction(type: String, url: String, title: String? = null) {
+    // WebView's focused-link title may be the thumbnail's duration/LIVE badge.
+    // Prefer the matching card's heading, even when that title is non-empty.
+    webView.evaluateJavascript("window.NouTube?.getVideoLinkTitle?.(${JSONObject.quote(url)})") { result ->
+      val cardTitle = runCatching { JSONTokener(result).nextValue() as? String }.getOrNull()
+      if (!cardTitle.isNullOrBlank()) {
+        emit(type, mapOf("title" to cardTitle, "url" to url))
+      } else {
+        emitFocusedLinkAction(type, url, title)
+      }
+    }
+  }
+
+  private fun emitFocusedLinkAction(type: String, url: String, title: String?) {
     if (title != null) {
       emit(type, mapOf("title" to title, "url" to url))
       return
@@ -396,23 +513,41 @@ class NouTubeView(context: Context, appContext: AppContext) : ExpoView(context, 
     webView.requestFocusNodeHref(message)
   }
 
+  private fun linkMenuLabel(label: String, icon: Int): CharSequence {
+    // Android's context-menu dialog ignores MenuItem icons. An inline drawable
+    // keeps the icon visible without replacing the system menu or its behavior.
+    val drawable = androidx.appcompat.content.res.AppCompatResources.getDrawable(context, icon)?.mutate()
+      ?: return label
+    val color = TypedValue()
+    context.theme.resolveAttribute(android.R.attr.textColorPrimary, color, true)
+    val tint = if (color.resourceId != 0) {
+      androidx.core.content.ContextCompat.getColorStateList(context, color.resourceId)?.defaultColor ?: Color.BLACK
+    } else color.data
+    drawable.setTint(tint)
+    val size = (24 * resources.displayMetrics.density).toInt()
+    drawable.setBounds(0, 0, size, size)
+    return SpannableString("   $label").apply {
+      setSpan(ImageSpan(drawable, ImageSpan.ALIGN_BOTTOM), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+    }
+  }
+
   private fun addLinkContextMenuItems(menu: ContextMenu, activity: Activity, url: String, title: String? = null) {
     if (isYouTubeVideoUrl(url)) {
-      menu.add("Download").setOnMenuItemClickListener {
+      menu.add(linkMenuLabel("Download", R.drawable.link_download)).setOnMenuItemClickListener {
         emit("download", mapOf("url" to url))
         true
       }
-      menu.add("Star").setOnMenuItemClickListener {
+      menu.add(linkMenuLabel("Star", R.drawable.link_star)).setOnMenuItemClickListener {
         emitLinkAction("star", url, title)
         true
       }
-      menu.add("Add to queue").setOnMenuItemClickListener {
+      menu.add(linkMenuLabel("Add to queue", R.drawable.link_queue)).setOnMenuItemClickListener {
         emitLinkAction("add-queue", url, title)
         true
       }
     }
 
-    menu.add("Copy link").setOnMenuItemClickListener {
+    menu.add(linkMenuLabel("Copy link", R.drawable.link_copy)).setOnMenuItemClickListener {
       val clipboardManager = activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
       val clipData = ClipData.newPlainText("link", url)
       clipboardManager.setPrimaryClip(clipData)
@@ -474,12 +609,19 @@ class NouTubeView(context: Context, appContext: AppContext) : ExpoView(context, 
               loadRetryCount = 0
               loadRetryUrl = null
             }
+            // A load script is only for the url it was handed with: anything
+            // else -- a redirect, a page of the site's own -- is not its load.
+            if (url != loadScriptUrl) {
+              clearLoadScript()
+            }
             // NouTubeBackground must survive navigations (the queue advances in
             // the background), so seed every new document with the current value.
-            evaluateJavascript(
-              "window.NouTubeToken = '$bridgeToken';window.NouTubeBackground = $isWindowInBackground;$scriptOnStart",
-              null
-            )
+            evaluateJavascript("window.NouTubeBackground = $isWindowInBackground", null)
+            // Covers what the registered script does not: older WebViews and
+            // other sites. A no-op where it already ran.
+            if (scriptOnStart.isNotEmpty()) {
+              evaluateJavascript(buildStartScript(loadScript), null)
+            }
             // Each user script is its own compilation unit: a syntax error in
             // one must not take the others, or the content bundle, down with it.
             userScriptsOnStart.forEach { evaluateJavascript(it, null) }
@@ -487,7 +629,9 @@ class NouTubeView(context: Context, appContext: AppContext) : ExpoView(context, 
 
           override fun onPageFinished(view: WebView, url: String) {
             swipeRefreshLayout.isRefreshing = false
+            showLoadedPage()
             if (!hasLoadError) {
+              clearLoadScript()
               loadRetryCount = 0
               loadRetryUrl = null
               if (loadErrorShown) {
@@ -506,6 +650,9 @@ class NouTubeView(context: Context, appContext: AppContext) : ExpoView(context, 
               return
             }
             hasLoadError = true
+            // YTPremium: que nunca se vea la página de error de Android; debajo queda el fondo
+            // de la app y encima, si toca, PageLoadError. Vuelve a verse en showLoadedPage().
+            webView.alpha = 0f
             val url = request.url.toString()
             // loadUrl can only re-issue a GET: replaying a form post as a bodyless GET
             // would hit a login or subscribe endpoint with the wrong request entirely.
@@ -515,10 +662,18 @@ class NouTubeView(context: Context, appContext: AppContext) : ExpoView(context, 
               loadRetryCount++
               loadRetryUrl = url
               retryHandler.postDelayed({ webView.loadUrl(url) }, delay)
+              // YTPremium: sin internet se avisa ya mismo; los reintentos siguen por detrás.
+              val offline = error.description?.contains("INTERNET_DISCONNECTED") == true ||
+                NouOffline.isOnline(context) == false
+              if (offline) emitLoadError(url, error, isSafeMethod)
               return
             }
             loadRetryCount = 0
             loadRetryUrl = null
+            emitLoadError(url, error, isSafeMethod)
+          }
+
+          private fun emitLoadError(url: String, error: WebResourceError, canReload: Boolean) {
             loadErrorShown = true
             emit(
               "load-error",
@@ -527,9 +682,17 @@ class NouTubeView(context: Context, appContext: AppContext) : ExpoView(context, 
                 "code" to error.errorCode,
                 "description" to error.description?.toString().orEmpty(),
                 // The retry button may only re-request this url when it was a GET.
-                "canReload" to isSafeMethod,
+                "canReload" to canReload,
               ),
             )
+          }
+
+          private fun showLoadedPage() {
+            if (!hasLoadError && webView.alpha != 1f) webView.alpha = 1f
+          }
+
+          override fun onPageCommitVisible(view: WebView, url: String) {
+            showLoadedPage()
           }
 
           override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
@@ -640,6 +803,7 @@ class NouTubeView(context: Context, appContext: AppContext) : ExpoView(context, 
 
         override fun onHideCustomView() {
           fullscreenOrientation.exit()
+          nouOrientationPolicy.exitFullscreen(this@NouTubeView)
           if (::orientationListener.isInitialized) orientationListener.disable()
           val fullscreenView = customView
           fullscreenView?.setKeepScreenOn(false)
@@ -656,7 +820,7 @@ class NouTubeView(context: Context, appContext: AppContext) : ExpoView(context, 
           window.attributes = window.attributes.apply {
             screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
           }
-          activity.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_USER)
+          activity.requestedOrientation = nouOrientationPolicy.orientationFor()
 
           val controller = WindowCompat.getInsetsController(window, window.decorView)
           controller.show(WindowInsetsCompat.Type.systemBars())
@@ -715,6 +879,8 @@ class NouTubeView(context: Context, appContext: AppContext) : ExpoView(context, 
       return
     }
     isWindowInBackground = inBackground
+    // The registered script carries this value into the next document.
+    registerStartScript()
     webView.evaluateJavascript("window.NouTubeBackground = $isWindowInBackground", null)
     if (!inBackground) {
       NouPictureInPicture.onWindowVisible()
@@ -821,8 +987,17 @@ class NouTubeView(context: Context, appContext: AppContext) : ExpoView(context, 
     orientationListener = NouOrientationListener(activity, this)
   }
 
+  // Any load clears what an earlier one was handed, whether or not it got as far
+  // as starting.
+  fun loadUrl(url: String, startScript: String?) {
+    setLoadScript(startScript.orEmpty(), if (startScript.isNullOrEmpty()) null else url)
+    webView.loadUrl(url)
+  }
+
   fun setScriptOnStart(script: String) {
+    if (script == scriptOnStart) return
     scriptOnStart = script
+    registerStartScript()
   }
 
   fun setUserScriptsOnStart(scripts: List<String>) {
@@ -871,11 +1046,13 @@ class NouTubeView(context: Context, appContext: AppContext) : ExpoView(context, 
   }
 
   private fun applyFullscreenOrientation(activity: Activity, orientation: Int) {
-    activity.requestedOrientation = orientation
+    nouOrientationPolicy.fullscreen(this) { fullscreenOrientation.reapply() }
+    activity.requestedOrientation = nouOrientationPolicy.orientationFor(orientation)
     // initService can run before Expo has an activity. Fullscreen orientation
     // still works then; only the optional sensor listener is unavailable.
     if (!::orientationListener.isInitialized) return
-    if (orientation == ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE &&
+    if (!nouOrientationPolicy.forceLandscape &&
+      orientation == ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE &&
       Settings.System.getInt(activity.contentResolver, Settings.System.ACCELEROMETER_ROTATION, 0) == 1
     ) {
       orientationListener.enable()
@@ -899,6 +1076,7 @@ class NouTubeView(context: Context, appContext: AppContext) : ExpoView(context, 
     if (trackedActivity === activity) return
     stopWindowTracking()
     trackedActivity = activity
+    nouOrientationPolicy.reapplyForced { activity.requestedOrientation = it }
     fullscreenOrientation.onMultiWindowModeChanged(activity.isInMultiWindowMode)
     (activity as? OnMultiWindowModeChangedProvider)?.addOnMultiWindowModeChangedListener(multiWindowListener)
     windowLayoutJob = CoroutineScope(Dispatchers.Main.immediate).launch {
@@ -984,7 +1162,8 @@ class NouTubeView(context: Context, appContext: AppContext) : ExpoView(context, 
 
   fun onOrientationChanged(orientation: Int) {
     val activity = currentActivity
-    if (activity?.getRequestedOrientation() == ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE &&
+    if (!nouOrientationPolicy.forceLandscape &&
+      activity?.getRequestedOrientation() == ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE &&
       (orientation in 70..110 || orientation in 250..290)
     ) {
       activity?.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_USER)
@@ -1013,6 +1192,7 @@ class NouTubeView(context: Context, appContext: AppContext) : ExpoView(context, 
   fun destroyService() {
     stopWindowTracking()
     fullscreenOrientation.exit()
+    nouOrientationPolicy.exitFullscreen(this)
     if (::orientationListener.isInitialized) orientationListener.disable()
     retryHandler.removeCallbacksAndMessages(null)
     if (mediaSessionOwner === this) {

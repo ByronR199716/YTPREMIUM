@@ -3,23 +3,11 @@ name: Compilar Windows (YTPremium PC)
 # Instalador de Windows de YTPremium (carpeta desktop/, basada en NouTube Desktop).
 # Se ejecuta al subir cambios que afectan a la versión de escritorio, o a mano
 # desde la pestaña "Actions" (botón Run workflow).
+# PAUSADO (2026-11-30): la base nueva (NouTube 0.7.11) todavía no tiene los cambios
+# de YTPremium para PC (acceso, marca, inicio de sesión de Google, FFmpeg...).
+# Solo se puede ejecutar a mano hasta que se haga la PC sobre la base nueva.
 on:
   workflow_dispatch:
-  push:
-    branches: [ 'main' ]
-    paths:
-      - 'desktop/**'
-      - 'components/**'
-      - 'lib/**'
-      - 'states/**'
-      - 'content/**'
-      - 'locales/**'
-      - 'assets/**'
-      - 'modules/nou-tube-view/src/**'
-      - 'package.json'
-      - 'bun.lock'
-      - '.github/workflows/desktop.yml'
-      - '!**.md'
 
 permissions:
   contents: write
@@ -55,14 +43,6 @@ jobs:
           bun link
           bun install --frozen-lockfile
           bun bundle:es
-
-      - name: Compilar la ventanita de inicio de sesión (WebView2)
-        run: |
-          dotnet build desktop/login-helper -c Release
-          # Autotest en este Windows: abre WebView2 y lee una cookie de prueba.
-          timeout 120 desktop/login-helper/bin/YTPremiumLogin.exe --selftest "$RUNNER_TEMP/login-prueba" > selftest.json
-          grep -q '"status":"ok"' selftest.json || { cat selftest.json; exit 1; }
-          echo "Autotest de la ventanita: correcto"
 
       - name: Compilar instalador (.exe)
         working-directory: desktop

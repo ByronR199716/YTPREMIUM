@@ -7,7 +7,7 @@ import { NouText } from '../NouText'
 import { NouButton } from '../button/NouButton'
 import { nIf } from '@/lib/utils'
 import { isOfflineError } from '@/lib/offline-utils'
-import { autoOpenOffline, offlineSupported } from '@/lib/offline'
+import { autoOpenOnLoadError, offlineSupported } from '@/lib/offline'
 import { offline$, offlineUi$ } from '@/states/offline'
 
 /**
@@ -24,9 +24,9 @@ export const PageLoadError = ({ description, onRetry }: { description?: string; 
   const reconnectCount = useValue(offlineUi$.reconnectCount)
   const firstReconnect = useRef(reconnectCount)
 
-  // Sin internet: en vez de quedarse en el error, abrir "Mis descargas" (una vez por racha).
+  // Sin internet: en vez de quedarse en el error, abrir "Mis descargas" (una vez por apertura).
   useEffect(() => {
-    if (offline || online === false) autoOpenOffline()
+    if (offline || online === false) autoOpenOnLoadError()
   }, [offline, online])
 
   // Volvió el internet: recargar la página que falló.

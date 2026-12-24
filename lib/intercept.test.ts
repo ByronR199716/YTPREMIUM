@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test'
 import { normalizeBlocklist } from './blocklist'
 import {
+  filterPlayerResponse,
   transformBrowseResponse,
   transformGetWatchResponse,
   transformPlayerResponse,
@@ -267,6 +268,76 @@ describe('intercept blocklist filtering', () => {
     expect(itemsId).toHaveLength(1)
     expect(itemsId[0].richItemRenderer.content.lockupViewModel.contentMetadata.runs[0].text).toBe('Keep me')
   })
+
+  it('removes community posts and polls by their author, not by channels they mention', () => {
+    const author = (name: string, handle: string, id: string) => {
+      const browseEndpoint = { browseId: id, canonicalBaseUrl: `/@${handle}` }
+      return {
+        authorText: { runs: [{ text: name, navigationEndpoint: { browseEndpoint } }] },
+        authorEndpoint: { browseEndpoint },
+      }
+    }
+    const post = (renderer: any) => ({
+      richItemRenderer: { content: { backstagePostThreadRenderer: { post: renderer } } },
+    })
+    const response = {
+      contents: {
+        twoColumnBrowseResultsRenderer: {
+          tabs: [{
+            tabRenderer: {
+              content: {
+                richGridRenderer: {
+                  contents: [
+                    post({
+                      backstagePostRenderer: {
+                        ...author('SamShorts', 'samshorts90', 'UC_sam'),
+                        contentText: { runs: [{ text: 'Next Prime Minister?' }] },
+                        backstageAttachment: { pollRenderer: { choices: [] } },
+                      },
+                    }),
+                    post({
+                      sharedPostRenderer: {
+                        displayName: { runs: [{ text: 'Reposter' }] },
+                        endpoint: { browseEndpoint: { browseId: 'UC_re', canonicalBaseUrl: '/@reposter' } },
+                        originalPost: {
+                          backstagePostRenderer: { ...author('SamShorts', 'samshorts90', 'UC_sam') },
+                        },
+                      },
+                    }),
+                    post({
+                      backstagePostRenderer: {
+                        ...author('Other', 'other', 'UC_other'),
+                        contentText: {
+                          runs: [
+                            { text: 'Thanks ' },
+                            {
+                              text: '@samshorts90',
+                              navigationEndpoint: { browseEndpoint: { browseId: 'UC_sam', canonicalBaseUrl: '/@samshorts90' } },
+                            },
+                          ],
+                        },
+                      },
+                    }),
+                  ],
+                },
+              },
+            },
+          }],
+        },
+      },
+    }
+
+    const blocklistByHandle = normalizeBlocklist({
+      channels: [{ id: '1', value: 'samshorts90', enabled: true, createdAt: 1 }],
+      keywords: [],
+    })
+    const transformed = JSON.parse(transformBrowseResponse(JSON.stringify(response), blocklistByHandle))
+    const items = transformed.contents.twoColumnBrowseResultsRenderer.tabs[0].tabRenderer.content.richGridRenderer.contents
+
+    expect(items).toHaveLength(1)
+    expect(items[0].richItemRenderer.content.backstagePostThreadRenderer.post.backstagePostRenderer.authorText.runs[0].text)
+      .toBe('Other')
+  })
 })
 
 describe('intercept original title rewriting', () => {
@@ -414,6 +485,30 @@ describe('intercept original title rewriting', () => {
 })
 
 describe('intercept ad blocking', () => {
+  it('filters Shorts across feed sections and continuations only when requested', () => {
+    const ordinary = { videoWithContextRenderer: { navigationEndpoint: {
+      commandMetadata: { webCommandMetadata: { url: '/watch?v=normal' } },
+    }, menu: { url: '/shorts/not-the-card' } } }
+    const shorts = { richItemRenderer: { content: { shortsLockupViewModel: { entityId: 'short' } } } }
+    const compact = { compactVideoRenderer: { navigationEndpoint: { commandMetadata: {
+      webCommandMetadata: { url: '/shorts/compact' },
+    } } } }
+    const grid = { gridVideoRenderer: { navigationEndpoint: { reelWatchEndpoint: { videoId: 'grid' } } } }
+    const response = { contents: [ordinary, shorts, { richSectionRenderer: { content: {
+      gridShelfViewModel: { contents: [{ shortsLockupViewModel: {} }] },
+    } } }], onResponseReceivedActions: [{ appendContinuationItemsAction: { continuationItems: [
+      { videoWithContextRenderer: { navigationEndpoint: { commandMetadata: {
+        webCommandMetadata: { url: '/shorts/abc' },
+      } } } }, ordinary, compact, grid,
+    ] } }] }
+    const hidden = JSON.parse(transformBrowseResponse(JSON.stringify(response), undefined, { hideShorts: true }))
+    expect(hidden.contents).toEqual([ordinary])
+    expect(hidden.onResponseReceivedActions[0].appendContinuationItemsAction.continuationItems).toEqual([ordinary])
+    const shown = JSON.parse(transformBrowseResponse(JSON.stringify(response), undefined, { hideShorts: false }))
+    expect(shown.contents).toHaveLength(3)
+    expect(shown.onResponseReceivedActions[0].appendContinuationItemsAction.continuationItems).toHaveLength(4)
+  })
+
   const feed = () => ({
     contents: {
       twoColumnBrowseResultsRenderer: {
@@ -460,6 +555,24 @@ describe('intercept ad blocking', () => {
     const transformed = JSON.parse(transformPlayerResponse(JSON.stringify(player), undefined, { blockAds: false }))
     expect(transformed.adPlacements).toHaveLength(1)
     expect(transformed.playerAds).toHaveLength(1)
+  })
+
+  // The watch page embeds its first player response as an object rather than
+  // fetching it, so it is filtered in place.
+  it('strips the ads from an embedded player response in place', () => {
+    const player: Record<string, unknown> = {
+      adPlacements: [{}],
+      adSlots: [{}],
+      playerAds: [{}],
+      adBreakHeartbeatParams: 'x',
+      videoDetails: { title: 'A' },
+    }
+    expect(filterPlayerResponse(player)).toBe(player)
+    expect(player).toEqual({ videoDetails: { title: 'A' } })
+
+    const kept = { adPlacements: [{}], videoDetails: { title: 'A' } }
+    filterPlayerResponse(kept, { blockAds: false })
+    expect(kept.adPlacements).toHaveLength(1)
   })
 
   const reelSequence = () => ({

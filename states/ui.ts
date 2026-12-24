@@ -54,8 +54,11 @@ interface Store {
   playbackSpeedModalOpen: boolean
   playbackQualityModalOpen: boolean
   urlModalOpen: boolean
+  shortcutsModalOpen: boolean
   urlModalUrl: string
   cookieModalOpen: boolean
+  // Session only: the sign-in banner comes back on the next launch.
+  googleLoginNoticeDismissed: boolean
   userAgentModalOpen: boolean
   toolsModalOpen: boolean
   toolsModalUrl: string
@@ -107,8 +110,10 @@ export const ui$ = observable<Store>({
   playbackSpeedModalOpen: false,
   playbackQualityModalOpen: false,
   urlModalOpen: false,
+  shortcutsModalOpen: false,
   urlModalUrl: '',
   cookieModalOpen: false,
+  googleLoginNoticeDismissed: false,
   userAgentModalOpen: false,
   toolsModalOpen: false,
   toolsModalUrl: '',
@@ -120,11 +125,15 @@ export const ui$ = observable<Store>({
   webview: undefined,
 })
 
-export function updateUrl(url: string) {
+export function updateUrl(url: string, options: { newTab?: boolean } = {}) {
   if (isWeb) {
     const webview = ui$.webview.get()
     webview?.executeJavaScript?.('NouTube.pause()')
-    tabs$.updateTabUrl(unnormalizeUrl(url))
+    if (options.newTab) {
+      tabs$.openTab(unnormalizeUrl(url))
+    } else {
+      tabs$.updateTabUrl(unnormalizeUrl(url))
+    }
     return
   }
 
@@ -147,7 +156,7 @@ onClearData$.on(async () => {
     return
   }
   if (isWeb) {
-    await mainClient.clearData()
+    mainClient.clearData()
     webview.executeJavaScript('document.location.reload()')
   } else {
     webview.clearData()

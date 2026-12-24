@@ -1,10 +1,11 @@
 import { intercept } from './intercept'
+import { installNoAdWatchLinks } from './no-ad-request'
 import { installH264ify } from './h264ify'
 import { installClickbaitThumbnails } from './clickbait'
 import { injectCSS } from './css'
 import { initNouTube } from './noutube'
 import { handleMutations, handleVideoPlayer } from './player'
-import { emit, isYTMusic } from './utils'
+import { emit, isYTMusic, whenRootReady } from './utils'
 import { handleDialogs } from './dialogs'
 import { handleMenu } from './menu'
 import { pinchToZoom } from './pinch'
@@ -14,13 +15,25 @@ import { installCommentTranslateButtons } from './translate'
 import { interceptClipboard } from './clipboard'
 import { installWatchNavigation } from './watch-nav'
 import { installFullscreenControls } from './fullscreen-controls'
-import { installPinchToFill } from './pinch-fill'
-import { installBackgroundFrames } from './background-frames'
+import { installIOSFullscreen } from './ios-fullscreen'
 import { installSystemCaptionStyle } from './captions'
 import { installEncodedAuthorNameFix } from './author-names'
 import { guardMediaSessionHandlers, installBackgroundGuard } from './background-guard'
+import { installIOSMediaSession } from './ios-media-session'
 import { installSplitView, navigateWatch, setMuted, setNativeMini } from './split-view'
+import { installPlayerGestures } from './player-gestures'
+// YTPremium
+import { installPinchToFill } from './pinch-fill'
+import { installBackgroundFrames } from './background-frames'
 import { installHideOpenAppButton } from './open-app'
+import { installPageTheme } from './page-theme'
+
+// Aparte: un fallo del tema no debe dejar sin efecto lo demás.
+try {
+  installPageTheme()
+} catch (e) {
+  console.error('NouScript theme: ', e)
+}
 
 try {
   if ((window as any).NouTubePreferH264) {
@@ -37,13 +50,16 @@ try {
   // and the guard has to have wrapped them by then.
   if (window.isAndroid) {
     guardMediaSessionHandlers()
-    // YouTube Music only: m.youtube.com already skips fine in the background.
+    // YTPremium, YouTube Music only: m.youtube.com already skips fine in the background.
     if (isYTMusic) {
       installBackgroundFrames()
     }
   }
 
   window.NouTube = initNouTube()
+  installIOSMediaSession()
+  installIOSFullscreen()
+  if ((window as any).NouTubeNoAdRequests) installNoAdWatchLinks(navigateWatch)
   ;(window.NouTube as any).setMuted = setMuted
   ;(window.NouTube as any).setNativeMini = setNativeMini
   ;(window.NouTube as any).navigateWatch = navigateWatch
@@ -56,19 +72,12 @@ try {
     intercept()
   }
 
-  if (document.documentElement) {
+  whenRootReady(() => {
     injectCSS()
     installSystemCaptionStyle()
     emit('onload')
     initObserver()
-  } else {
-    document.addEventListener('DOMContentLoaded', () => {
-      injectCSS()
-      installSystemCaptionStyle()
-      emit('onload')
-      initObserver()
-    })
-  }
+  })
 
   // YouTube pauses playback with a "Continue watching?" prompt once _lact goes
   // stale for hours. Refreshing it every minute keeps the session active for
@@ -99,6 +108,7 @@ async function initObserver() {
   installBlocklistFilter()
   installDislikeCount()
   installDoubleTapGestures()
+  installPlayerGestures()
   installFullscreenControls()
   installPinchToFill()
   installCommentTranslateButtons()
@@ -107,7 +117,13 @@ async function initObserver() {
     installBackgroundGuard()
   }
 
-  pinchToZoom()
+  // The viewport tag it rewrites is in a <head> that is not parsed yet when
+  // this runs at document start.
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', pinchToZoom, { once: true })
+  } else {
+    pinchToZoom()
+  }
 }
 
 function installDoubleTapGestures() {

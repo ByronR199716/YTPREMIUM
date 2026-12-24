@@ -1,10 +1,11 @@
-import { ActivityIndicator, Pressable, ScrollView, useColorScheme, useWindowDimensions, View } from 'react-native'
+import { ActivityIndicator, I18nManager, Pressable, ScrollView, useColorScheme, useWindowDimensions, View } from 'react-native'
 import { useValue } from '@legendapp/state/react'
 import { settings$ } from '@/states/settings'
 import { colors } from '@/lib/colors'
 import { NouMenu } from '../menu/NouMenu'
 import { TabContextMenu } from '../menu/TabContextMenu'
 import { clsx, isAndroid, isIos, isWeb, nIf } from '@/lib/utils'
+import NouTubeViewModule from '@/modules/nou-tube-view'
 import { ui$, updateUrl } from '@/states/ui'
 import { bookmarks$ } from '@/states/bookmarks'
 import { getPageType, getVideoId } from '@/lib/page'
@@ -14,14 +15,16 @@ import { share } from '@/lib/share'
 import { MaterialButton, MaterialCommunityButton } from '../button/IconButtons'
 import { library$ } from '@/states/library'
 import { getBookmarkKey, normalizeUrl } from '@/lib/url'
-import { useEffect, useState } from 'react'
+import { Fragment, useEffect, useRef, useState } from 'react'
 import { t } from 'i18next'
 import { hasSleepTimerNativeSupport } from '@/lib/sleep-timer-native'
 import { useSleepTimerStatus } from '@/lib/sleep-timer'
 import { NouText } from '../NouText'
-import { formatPlaybackRate } from '@/lib/playback-rate'
-import { formatPlaybackQuality } from '@/lib/playback-quality'
-import MaterialIcons from '@react-native-vector-icons/material-icons'
+import { formatPlaybackRate, playbackRatesWith } from '@/lib/playback-rate'
+import { formatPlaybackQuality, playbackQualities } from '@/lib/playback-quality'
+import { selectPlaybackRate } from '../modal/PlaybackSpeedModal'
+import { selectPlaybackQuality } from '../modal/PlaybackQualityModal'
+import MaterialIcons, { type MaterialIconsIconName } from '@react-native-vector-icons/material-icons'
 import { Image } from 'expo-image'
 
 import { downloads$ } from '@/states/downloads'
@@ -30,13 +33,24 @@ import { buildUserScriptExecutionSource } from '@/lib/user-styles'
 import { userStyles$ } from '@/states/user-styles'
 import { useHeaderAnimation } from './header-animation'
 import { toolbarPillLabelClass, toolbarPillPressableClass } from './toolbar-classes'
+import { ScrollFade } from './ScrollFade'
 import { useActivePageUrl } from '@/lib/hooks/useActivePageUrl'
 import { toggleDesktopMode, useDesktopMode } from '@/lib/hooks/useDesktopMode'
-import { handleSplitBack } from '@/lib/split-view'
+import {
+  defaultToolbarButtonOrder,
+  getToolbarButtonLabel,
+  isPlaybackToolbarButton,
+  playbackToolbarButtons,
+  type PlaybackToolbarButtonId,
+  type ToolbarButtonId,
+} from '@/lib/toolbar-buttons'
+import { navigateHistory } from '@/lib/history-navigation'
 import { togglePictureInPicture } from '@/lib/picture-in-picture'
+import { useTwColor } from '@/lib/theme'
+import { useWindowControlsInsets } from '@/lib/hooks/useWindowControlsInsets'
 import { offlineSupported } from '@/lib/offline'
 import { offlineUi$ } from '@/states/offline'
-import { useTwColor } from '@/lib/theme'
+import { useToolbarBesideWindowControls } from '@/lib/hooks/useToolbarBesideWindowControls'
 
 const getTabLabel = (tab: { title?: string; pageUrl?: string; url?: string }) => {
   if (tab.title) {
@@ -75,7 +89,6 @@ const TabFavicon: React.FC<{ tab: Tab; color: string }> = ({ tab, color }) => {
   )
 }
 
-/** YTPremium: botón con texto en la barra ("Mis descargas", "YT Music"). */
 const ToolbarPill = ({
   icon,
   label,
@@ -115,12 +128,19 @@ export const NouHeader: React.FC<{ getNoutube: () => any }> = ({ getNoutube }) =
   const showHomeButtonInHeader = useValue(settings$.showHomeButtonInHeader)
   const showHistoryButtonInHeader = useValue(settings$.showHistoryButtonInHeader)
   const showReloadButtonInHeader = useValue(settings$.showReloadButtonInHeader)
-  const online = useValue(offlineUi$.online)
   const showPlaybackSpeedControl = useValue(settings$.showPlaybackSpeedControl)
   const showPlaybackQualityControl = useValue(settings$.showPlaybackQualityControl)
   const showSleepTimerButtonInHeader = useValue(settings$.showSleepTimerButtonInHeader)
   const showLibraryButtonInHeader = useValue(settings$.showLibraryButtonInHeader)
   const showStarButtonInHeader = useValue(settings$.showStarButtonInHeader)
+  const showQueueButtonInHeader = useValue(settings$.showQueueButtonInHeader)
+  const showScriptsButtonInHeader = useValue(settings$.showScriptsButtonInHeader)
+  const showLoopButtonInHeader = useValue(settings$.showLoopButtonInHeader)
+  const showDownloadButtonInHeader = useValue(settings$.showDownloadButtonInHeader)
+  const loopVideo = useValue(settings$.loopVideo)
+  const toolbarButtonOrder = useValue(settings$.toolbarButtonOrder)
+  const toolbarMenuButtons = useValue(settings$.toolbarMenuButtons)
+  const online = useValue(offlineUi$.online)
   const { width, height: windowHeight } = useWindowDimensions()
   const headerHeight = useValue(ui$.headerHeight)
   const headerShown = useValue(ui$.headerShown)
@@ -144,6 +164,9 @@ export const NouHeader: React.FC<{ getNoutube: () => any }> = ({ getNoutube }) =
   const { active: sleepTimerActive } = useSleepTimerStatus(sleepTimerSupported)
   const [canGoBack, setCanGoBack] = useState(false)
   const [canGoForward, setCanGoForward] = useState(false)
+  // Which ends of the leading buttons are scrolled out of view.
+  const [leadingOverflow, setLeadingOverflow] = useState({ start: false, end: false })
+  const leadingScroll = useRef({ x: 0, view: 0, content: 0 })
   const isHorizontal = width > windowHeight
   // The vertical sidebar layout is desktop-only; on native a landscape window
   // keeps the horizontal toolbar, so it must keep hiding on scroll too.
@@ -180,26 +203,9 @@ export const NouHeader: React.FC<{ getNoutube: () => any }> = ({ getNoutube }) =
     updateUrl(isYTMusic ? 'https://music.youtube.com/' : isWeb ? 'https://www.youtube.com/' : 'https://m.youtube.com/')
   }
 
-  const goBack = () => {
-    if (handleSplitBack()) {
-      return
-    }
-    const webview = getNoutube()
-    if (typeof webview?.goBack === 'function') {
-      webview.goBack()
-    } else {
-      webview?.executeJavaScript?.('history.back()')
-    }
-  }
+  const goBack = () => navigateHistory(getNoutube(), 'back')
 
-  const goForward = () => {
-    const webview = getNoutube()
-    if (typeof webview?.goForward === 'function') {
-      webview.goForward()
-    } else {
-      webview?.executeJavaScript?.('history.forward()')
-    }
-  }
+  const goForward = () => navigateHistory(getNoutube(), 'forward')
 
   const reloadPage = () => {
     const webview = getNoutube()
@@ -233,6 +239,20 @@ export const NouHeader: React.FC<{ getNoutube: () => any }> = ({ getNoutube }) =
     }
   }
 
+  const windowControls = useWindowControlsInsets()
+  const toolbarBesideControls = useToolbarBesideWindowControls()
+  // Beside the iPadOS window controls the bar slides clear of them; otherwise the
+  // root layout starts the page below them instead. UIKit reports physical edges,
+  // and React Native swaps left and right in RTL.
+  const swapEdges = I18nManager.isRTL && I18nManager.getConstants().doLeftAndRightSwapInRTL
+  const windowControlsPadding =
+    toolbarBesideControls && (windowControls.left > 0 || windowControls.right > 0)
+      ? {
+          paddingLeft: 8 + (swapEdges ? windowControls.right : windowControls.left),
+          paddingRight: 8 + (swapEdges ? windowControls.left : windowControls.right),
+        }
+      : null
+
   const { Root, style: animatedStyle } = useHeaderAnimation({
     autoHideHeader,
     doubleTapToToggleHeader: isAndroid && doubleTapToToggleHeader,
@@ -249,28 +269,83 @@ export const NouHeader: React.FC<{ getNoutube: () => any }> = ({ getNoutube }) =
     .map((script) => ({ ...script, js: script.js.trim() }))
   const showSleepTimerButton = sleepTimerSupported && (sleepTimerActive || showSleepTimerButtonInHeader)
   const showStarButton = Boolean(pageType?.canStar) && showStarButtonInHeader
+  // Only Android has switches for these, so only Android hides them.
+  const showQueueButton = !isYTMusic && queueSize > 0 && (!isAndroid || showQueueButtonInHeader)
+  const showScriptsButton = pinnedScripts.length > 0 && (!isAndroid || showScriptsButtonInHeader)
+  // YouTube Music has its own repeat button. Like the sleep timer, an active
+  // loop keeps its button, so it can always be switched off.
+  const showLoopButton = !isYTMusic && pageType?.type === 'watch' && (loopVideo || showLoopButtonInHeader)
+  const showMenuButton = (id: ToolbarButtonId) => isAndroid && (toolbarMenuButtons as string[]).includes(id)
+  // A Tools button the user placed takes over the download button, so there is only one.
+  const showDownloadButton =
+    showDownloadButtonInHeader &&
+    !showMenuButton('tools') &&
+    (!isIos || 'downloadVideo' in NouTubeViewModule) &&
+    (pageType?.type === 'watch' || hasDownloads)
+  const openDownload = () => {
+    if (pageType?.type === 'watch') {
+      ui$.toolsModalUrl.set(activePageUrl)
+    }
+    ui$.toolsModalOpen.set(true)
+  }
+  // Leading buttons by id; the web build has its own back/forward/reload group.
+  const leadingButtons: Record<
+    Exclude<ToolbarButtonId, PlaybackToolbarButtonId>,
+    { icon: MaterialIconsIconName; color?: string; onPress: () => void } | null
+  > = {
+    library: showLibraryButtonInHeader
+      ? { icon: isYTMusic ? 'library-music' : 'video-library', onPress: () => ui$.libraryModalOpen.set(true) }
+      : null,
+    feed: !isYTMusic && feedsEnabled ? { icon: 'rss-feed', onPress: () => ui$.feedModalOpen.set(true) } : null,
+    back: !isWeb && showBackButtonInHeader ? { icon: 'arrow-back', onPress: goBack } : null,
+    forward: !isWeb && showForwardButtonInHeader ? { icon: 'arrow-forward', onPress: goForward } : null,
+    reload: !isWeb && showReloadButtonInHeader ? { icon: 'refresh', onPress: reloadPage } : null,
+    home: showHomeButtonInHeader ? { icon: 'home', onPress: onOpenHome } : null,
+    history: showHistoryButtonInHeader ? { icon: 'history', onPress: () => ui$.historyModalOpen.set(true) } : null,
+    'switch-home': showMenuButton('switch-home')
+      ? { icon: isYTMusic ? 'video-library' : 'library-music', onPress: onToggleHome }
+      : null,
+    'desktop-mode': showMenuButton('desktop-mode')
+      ? {
+          icon: 'desktop-windows',
+          color: desktopMode ? tw('indigo-400') : undefined,
+          onPress: () => toggleDesktopMode(isYTMusic),
+        }
+      : null,
+    'open-url': showMenuButton('open-url') ? { icon: 'link', onPress: () => ui$.urlModalOpen.set(true) } : null,
+    share: showMenuButton('share') ? { icon: 'share', onPress: () => void onShare() } : null,
+    tools: showMenuButton('tools')
+      ? { icon: 'download', color: isDownloading ? tw('blue-400') : undefined, onPress: openDownload }
+      : null,
+    settings: showMenuButton('settings') ? { icon: 'settings', onPress: () => ui$.settingsModalOpen.set(true) } : null,
+  }
+  const playbackButtonShown: Record<PlaybackToolbarButtonId, boolean> = {
+    speed: showPlaybackSpeedControl,
+    quality: showPlaybackQualityControl,
+    loop: showLoopButton,
+    'sleep-timer': showSleepTimerButton,
+    queue: showQueueButton,
+    scripts: showScriptsButton,
+  }
+  // Android shows the playback controls among the leading buttons; elsewhere they stay by the ⋮ menu.
+  const isShown = (id: ToolbarButtonId) =>
+    isPlaybackToolbarButton(id) ? playbackButtonShown[id] : Boolean(leadingButtons[id])
+  const leadingButtonIds = (isAndroid ? toolbarButtonOrder : defaultToolbarButtonOrder).filter(
+    (id) => isShown(id) && (isAndroid || !isPlaybackToolbarButton(id)),
+  )
+  const trailingPlaybackButtonIds = isAndroid ? [] : playbackToolbarButtons.filter(isShown)
   const leadingToolbarItemCount =
-    Number(showLibraryButtonInHeader) +
-    Number(!isYTMusic && feedsEnabled) +
-    Number(showHomeButtonInHeader) +
-    Number(!isWeb && showBackButtonInHeader) +
-    Number(!isWeb && showForwardButtonInHeader) +
-    Number(showReloadButtonInHeader) +
-    Number(showHistoryButtonInHeader) +
+    leadingButtonIds.length +
+    Number(isWeb) * (2 + Number(showReloadButtonInHeader)) +
     Number(offlineSupported && online !== false) * 2 +
-    Number(!isWeb) * 2 +
-    Number(isWeb) * 2
+    Number(!isWeb) * 2
   const trailingToolbarItemCount =
     1 +
     Number(isWeb) +
-    Number(showPlaybackSpeedControl) +
-    Number(showPlaybackQualityControl) +
-    Number(showSleepTimerButton) +
-    Number(!isYTMusic && queueSize > 0) +
-    Number(pageType?.type === 'watch' || hasDownloads) +
+    trailingPlaybackButtonIds.length +
+    Number(showDownloadButton) +
     Number(showPictureInPictureButton) +
-    Number(showStarButton) +
-    Number(pinnedScripts.length > 0)
+    Number(showStarButton)
   const compactToolbar = leadingToolbarItemCount + trailingToolbarItemCount > 6
   const hideableHeader = autoHideHeader || hideToolbarWhenScrolled || (isAndroid && doubleTapToToggleHeader)
 
@@ -279,16 +354,122 @@ export const NouHeader: React.FC<{ getNoutube: () => any }> = ({ getNoutube }) =
     const source = buildUserScriptExecutionSource(script)
     try {
       void Promise.resolve(webview?.executeJavaScript?.(source)).catch((error) => {
-        console.error('[NouTube user script execute] ' + script.name, error)
+        console.error('[YTPremium user script execute] ' + script.name, error)
       })
     } catch (error) {
-      console.error('[NouTube user script execute] ' + script.name, error)
+      console.error('[YTPremium user script execute] ' + script.name, error)
     }
+  }
+
+  // Without onPress the pill is a dropdown trigger: render a plain View so the
+  // Radix trigger stays the only focus target and keyboard activation works.
+  const renderPill = (label: string, onPress?: () => void) => {
+    const pill = (
+      <View className={toolbarPillLabelClass()}>
+        <NouText className="text-xs font-medium">{label}</NouText>
+      </View>
+    )
+    return onPress ? (
+      <Pressable onPress={onPress} className={toolbarPillPressableClass()}>
+        {pill}
+      </Pressable>
+    ) : (
+      <View className={toolbarPillPressableClass()}>{pill}</View>
+    )
+  }
+
+  const updateLeadingOverflow = (next: Partial<typeof leadingScroll.current>) => {
+    const scroll = Object.assign(leadingScroll.current, next)
+    const start = scroll.x > 1
+    const end = scroll.x + scroll.view < scroll.content - 1
+    setLeadingOverflow((prev) => (prev.start === start && prev.end === end ? prev : { start, end }))
+  }
+  const leadingHorizontal = !isWeb || !isHorizontal
+  const headerBackground = tw(isDark ? 'zinc-800' : 'zinc-100')
+
+  const menuCheck = (checked: boolean) =>
+    checked ? <MaterialIcons name="check" size={16} color={headerControlColor} /> : undefined
+
+  const playbackButtons: Record<PlaybackToolbarButtonId, () => React.ReactNode> = {
+    speed: () =>
+      isWeb ? (
+        <NouMenu
+          side={isSidebarLayout ? 'right' : undefined}
+          trigger={renderPill(playbackRateLabel)}
+          items={playbackRatesWith(playbackRate).map((rate) => ({
+            label: formatPlaybackRate(rate),
+            meta: menuCheck(rate === playbackRate),
+            handler: () => selectPlaybackRate(rate),
+          }))}
+        />
+      ) : (
+        renderPill(playbackRateLabel, () => ui$.playbackSpeedModalOpen.set(true))
+      ),
+    quality: () =>
+      isWeb ? (
+        <NouMenu
+          side={isSidebarLayout ? 'right' : undefined}
+          trigger={renderPill(playbackQualityLabel)}
+          items={playbackQualities.map((q) => ({
+            label: q.label,
+            meta: menuCheck(q.value === playbackQuality),
+            handler: () => selectPlaybackQuality(q.value),
+          }))}
+        />
+      ) : (
+        renderPill(playbackQualityLabel, () => ui$.playbackQualityModalOpen.set(true))
+      ),
+    loop: () => (
+      <MaterialButton
+        name={loopVideo ? 'repeat-one' : 'repeat'}
+        color={loopVideo ? tw('blue-400') : headerControlColor}
+        accessibilityRole="switch"
+        accessibilityState={{ checked: loopVideo }}
+        accessibilityLabel={getToolbarButtonLabel('loop')}
+        onPress={() => settings$.loopVideo.set(!loopVideo)}
+      />
+    ),
+    'sleep-timer': () => (
+      <MaterialButton
+        name="bedtime"
+        color={sleepTimerActive ? tw('blue-400') : headerControlColor}
+        accessibilityRole="button"
+        accessibilityLabel={getToolbarButtonLabel('sleep-timer')}
+        onPress={() => ui$.sleepTimerModalOpen.set(true)}
+      />
+    ),
+    queue: () => (
+      <MaterialButton
+        color={headerControlColor}
+        name="playlist-play"
+        accessibilityRole="button"
+        accessibilityLabel={getToolbarButtonLabel('queue')}
+        onPress={() => ui$.queueModalOpen.set(!ui$.queueModalOpen.get())}
+      />
+    ),
+    scripts: () =>
+      pinnedScripts.length === 1 ? (
+        <MaterialCommunityButton
+          color={headerControlColor}
+          name="puzzle-outline"
+          onPress={() => runPinnedScript(pinnedScripts[0])}
+        />
+      ) : (
+        <NouMenu
+          trigger={<MaterialCommunityButton color={headerControlColor} name="puzzle-outline" />}
+          items={pinnedScripts.map((script) => ({
+            label: script.name,
+            icon: <MaterialIcons name="code" size={18} color={headerControlColor} />,
+            systemImage: 'chevron.left.forwardslash.chevron.right',
+            handler: () => runPinnedScript(script),
+          }))}
+        />
+      ),
   }
 
   return (
     <Root
-      style={animatedStyle}
+      style={[animatedStyle, windowControlsPadding]}
       onLayout={(e) => ui$.headerHeight.set(e.nativeEvent.layout.height)}
       className={clsx(
         'bg-zinc-100 dark:bg-zinc-800 flex-row justify-between px-2 py-1',
@@ -303,36 +484,42 @@ export const NouHeader: React.FC<{ getNoutube: () => any }> = ({ getNoutube }) =
     >
       <View className={clsx('flex-1 min-w-0', isWeb && 'lg:flex-none lg:w-full')}>
         <ScrollView
-          horizontal={!isWeb || !isHorizontal}
+          horizontal={leadingHorizontal}
           showsHorizontalScrollIndicator={false}
           showsVerticalScrollIndicator={false}
+          scrollEventThrottle={32}
+          onScroll={(e) => updateLeadingOverflow({ x: e.nativeEvent.contentOffset.x })}
+          // The throttle can drop the last scroll event at an edge.
+          onScrollEndDrag={(e) => updateLeadingOverflow({ x: e.nativeEvent.contentOffset.x })}
+          onMomentumScrollEnd={(e) => updateLeadingOverflow({ x: e.nativeEvent.contentOffset.x })}
+          onLayout={(e) => updateLeadingOverflow({ view: e.nativeEvent.layout.width })}
+          onContentSizeChange={(content) => updateLeadingOverflow({ content })}
           className={clsx('min-w-0', isWeb && 'lg:w-full')}
-          contentContainerClassName={clsx('flex-row', isWeb && 'lg:flex-col', compactToolbar ? 'gap-0' : 'gap-1')}
+          contentContainerClassName={clsx(
+            'flex-row items-center',
+            isWeb && 'lg:flex-col',
+            compactToolbar ? 'gap-0' : 'gap-1',
+          )}
         >
-          {nIf(
-            showLibraryButtonInHeader,
-            <MaterialButton
-              color={headerControlColor}
-              name={isYTMusic ? 'library-music' : 'video-library'}
-              onPress={() => ui$.libraryModalOpen.set(true)}
-            />,
-          )}
-          {nIf(
-            !isYTMusic && feedsEnabled,
-            <MaterialButton color={headerControlColor} name="rss-feed" onPress={() => ui$.feedModalOpen.set(true)} />,
-          )}
-          {nIf(
-            !isWeb && showBackButtonInHeader,
-            <MaterialButton color={headerControlColor} name="arrow-back" onPress={goBack} />,
-          )}
-          {nIf(
-            !isWeb && showForwardButtonInHeader,
-            <MaterialButton color={headerControlColor} name="arrow-forward" onPress={goForward} />,
-          )}
-          {nIf(
-            !isWeb && showReloadButtonInHeader,
-            <MaterialButton color={headerControlColor} name="refresh" onPress={reloadPage} />,
-          )}
+          {leadingButtonIds.map((id) => {
+            if (isPlaybackToolbarButton(id)) {
+              return <Fragment key={id}>{playbackButtons[id]()}</Fragment>
+            }
+            const button = leadingButtons[id]!
+            return (
+              <MaterialButton
+                key={id}
+                color={button.color ?? headerControlColor}
+                name={button.icon}
+                onPress={button.onPress}
+                accessibilityRole="button"
+                accessibilityLabel={
+                  id === 'switch-home' ? (isYTMusic ? 'YouTube' : 'YouTube Music') : getToolbarButtonLabel(id)
+                }
+              />
+            )
+          })}
+          {/* YTPremium: botones con texto, siempre a la vista en el celular. */}
           {nIf(
             offlineSupported && online !== false,
             <ToolbarPill
@@ -351,11 +538,6 @@ export const NouHeader: React.FC<{ getNoutube: () => any }> = ({ getNoutube }) =
               textColor={isDark ? '#fafafa' : '#18181b'}
               onPress={onToggleHome}
             />,
-          )}
-          {nIf(showHomeButtonInHeader, <MaterialButton color={headerControlColor} name="home" onPress={onOpenHome} />)}
-          {nIf(
-            showHistoryButtonInHeader,
-            <MaterialButton color={headerControlColor} name="history" onPress={() => ui$.historyModalOpen.set(true)} />,
           )}
           {nIf(
             isWeb,
@@ -380,6 +562,13 @@ export const NouHeader: React.FC<{ getNoutube: () => any }> = ({ getNoutube }) =
             </>,
           )}
         </ScrollView>
+        {nIf(
+          leadingHorizontal,
+          <>
+            <ScrollFade side="left" color={headerBackground} visible={leadingOverflow.start} />
+            <ScrollFade side="right" color={headerBackground} visible={leadingOverflow.end} />
+          </>,
+        )}
       </View>
       {nIf(
         isWeb,
@@ -399,6 +588,7 @@ export const NouHeader: React.FC<{ getNoutube: () => any }> = ({ getNoutube }) =
                   items={[
                     {
                       label: t('menus.duplicateTab', 'Duplicate Tab'),
+                      icon: <MaterialIcons name="content-copy" size={16} color={headerControlColor} />,
                       handler: () => tabs$.duplicateTab(index),
                     },
                     ...(tabs.length > 1
@@ -406,6 +596,7 @@ export const NouHeader: React.FC<{ getNoutube: () => any }> = ({ getNoutube }) =
                           {
                             label: t('menus.close', 'Close'),
                             color: 'red' as const,
+                            icon: <MaterialIcons name="close" size={16} color={isDark ? '#f87171' : '#dc2626'} />,
                             handler: () => tabs$.closeTab(index),
                           },
                         ]
@@ -453,49 +644,17 @@ export const NouHeader: React.FC<{ getNoutube: () => any }> = ({ getNoutube }) =
         )}
       >
         {nIf(isWeb, <MaterialButton color={headerControlColor} name="add" onPress={() => tabs$.openTab()} />)}
+        {trailingPlaybackButtonIds
+          .filter((id) => id !== 'scripts')
+          .map((id) => (
+            <Fragment key={id}>{playbackButtons[id]()}</Fragment>
+          ))}
         {nIf(
-          showPlaybackSpeedControl,
-          <Pressable onPress={() => ui$.playbackSpeedModalOpen.set(true)} className={toolbarPillPressableClass()}>
-            <View className={toolbarPillLabelClass()}>
-              <NouText className="text-xs font-medium">{playbackRateLabel}</NouText>
-            </View>
-          </Pressable>,
-        )}
-        {nIf(
-          showPlaybackQualityControl,
-          <Pressable onPress={() => ui$.playbackQualityModalOpen.set(true)} className={toolbarPillPressableClass()}>
-            <View className={toolbarPillLabelClass()}>
-              <NouText className="text-xs font-medium">{playbackQualityLabel}</NouText>
-            </View>
-          </Pressable>,
-        )}
-        {nIf(
-          showSleepTimerButton,
-          <MaterialButton
-            name="bedtime"
-            color={sleepTimerActive ? tw('blue-400') : headerControlColor}
-            onPress={() => ui$.sleepTimerModalOpen.set(true)}
-          />,
-        )}
-        {nIf(
-          !isYTMusic && queueSize > 0,
-          <MaterialButton
-            color={headerControlColor}
-            name="playlist-play"
-            onPress={() => ui$.queueModalOpen.set(!ui$.queueModalOpen.get())}
-          />,
-        )}
-        {nIf(
-          !isIos && (pageType?.type === 'watch' || hasDownloads),
+          showDownloadButton,
           <MaterialButton
             name="download"
             color={isDownloading ? tw('blue-400') : headerControlColor}
-            onPress={() => {
-              if (pageType?.type === 'watch') {
-                ui$.toolsModalUrl.set(activePageUrl)
-              }
-              ui$.toolsModalOpen.set(true)
-            }}
+            onPress={openDownload}
           />,
         )}
         {nIf(
@@ -517,26 +676,7 @@ export const NouHeader: React.FC<{ getNoutube: () => any }> = ({ getNoutube }) =
             onPress={onToggleStar}
           />,
         )}
-        {nIf(
-          pinnedScripts.length === 1,
-          <MaterialCommunityButton
-            color={headerControlColor}
-            name="puzzle-outline"
-            onPress={() => runPinnedScript(pinnedScripts[0])}
-          />,
-        )}
-        {nIf(
-          pinnedScripts.length > 1,
-          <NouMenu
-            trigger={<MaterialCommunityButton color={headerControlColor} name="puzzle-outline" />}
-            items={pinnedScripts.map((script) => ({
-              label: script.name,
-              icon: <MaterialIcons name="code" size={18} color={headerControlColor} />,
-              systemImage: 'chevron.left.forwardslash.chevron.right',
-              handler: () => runPinnedScript(script),
-            }))}
-          />,
-        )}
+        {nIf(trailingPlaybackButtonIds.includes('scripts'), playbackButtons.scripts())}
         <NouMenu
           trigger={
             isWeb ? (
@@ -548,39 +688,36 @@ export const NouHeader: React.FC<{ getNoutube: () => any }> = ({ getNoutube }) =
             )
           }
           items={[
-            ...(offlineSupported
-              ? [
-                  {
-                    label: t('offline.title'),
-                    description: t('offline.menuDescription'),
-                    icon: <MaterialIcons name="offline-pin" size={18} color="#ff0033" />,
-                    systemImage: 'arrow.down.circle',
-                    handler: () => offlineUi$.open.set(true),
-                  },
-                ]
-              : []),
-            ...(isWeb
-              ? [
-                  {
-                    label: isYTMusic ? 'YouTube' : 'YouTube Music',
-                    icon: (
-                      <MaterialIcons
-                        name={isYTMusic ? 'video-library' : 'library-music'}
-                        size={18}
-                        color={headerControlColor}
-                      />
-                    ),
-                    systemImage: isYTMusic ? 'play.rectangle.stack' : 'music.note.house',
-                    handler: onToggleHome,
-                  },
-                ]
-              : []),
+            // YTPremium: en el celular YouTube Music ya está en la barra.
+            ...(isWeb ? [{
+              label: isYTMusic ? 'YouTube' : 'YouTube Music',
+              icon: (
+                <MaterialIcons
+                  name={isYTMusic ? 'video-library' : 'library-music'}
+                  size={18}
+                  color={headerControlColor}
+                />
+              ),
+              systemImage: isYTMusic ? 'play.rectangle.stack' : 'music.note.house',
+              handler: onToggleHome,
+            }] : []),
             {
               label: t('modals.history'),
               icon: <MaterialIcons name="history" size={18} color={headerControlColor} />,
               systemImage: 'clock.arrow.circlepath',
               handler: () => ui$.historyModalOpen.set(true),
             },
+            // With its toolbar button switched off, the queue is still reachable here.
+            ...(!isYTMusic && queueSize > 0 && !showQueueButton
+              ? [
+                  {
+                    label: t('settings.toolbarButton.queue'),
+                    icon: <MaterialIcons name="playlist-play" size={18} color={headerControlColor} />,
+                    systemImage: 'list.bullet',
+                    handler: () => ui$.queueModalOpen.set(true),
+                  },
+                ]
+              : []),
             {
               label: t('menus.reload'),
               icon: <MaterialIcons name="refresh" size={18} color={headerControlColor} />,
@@ -650,16 +787,14 @@ export const NouHeader: React.FC<{ getNoutube: () => any }> = ({ getNoutube }) =
               systemImage: 'square.and.arrow.up',
               handler: () => void onShare(),
             },
-            ...(isIos
+            ...(isIos && !('downloadVideo' in NouTubeViewModule)
               ? []
               : [
                   {
                     label: t('menus.tools', 'Tools'),
                     icon: <MaterialIcons name="download" size={18} color={headerControlColor} />,
                     systemImage: 'arrow.down.circle',
-                    handler: () => {
-                      ui$.toolsModalOpen.set(true)
-                    },
+                    handler: openDownload,
                   },
                 ]),
             {

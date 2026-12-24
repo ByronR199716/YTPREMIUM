@@ -14,7 +14,7 @@ interface Store {
 export const offline$ = observable<Store>({ items: [], positions: {} })
 
 // Estado de la pantalla (no se guarda). `playing`: lista y posición del reproductor abierto.
-// `online`: null hasta la primera comprobación. `autoOpened`: ya se abrió sola en esta racha sin
+// `online`: null hasta la primera comprobación. `autoOpened`: ya se abrió sola en esta apertura sin
 // internet (no volver a abrirla si el cliente la cierra). `reconnected`: volvió el internet.
 // `reconnectCount`: sube cada vez que vuelve el internet (para recargar la página que falló).
 export const offlineUi$ = observable<{

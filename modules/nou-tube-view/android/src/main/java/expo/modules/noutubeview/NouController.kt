@@ -15,6 +15,9 @@ private const val SLEEP_TIMER_REASON_EXPIRED = "expired"
 
 class NouSettings : Record {
   @Field
+  val forceLandscape: Boolean = false
+
+  @Field
   val proxyEnabled: Boolean = false
 
   @Field
@@ -25,6 +28,12 @@ class NouSettings : Record {
 
   @Field
   val proxyPort: String = ""
+
+  @Field
+  val proxyUsername: String = ""
+
+  @Field
+  val proxyPassword: String = ""
 
   @Field
   val showMediaNotificationPrevButton: Boolean = true
@@ -49,6 +58,9 @@ class NouSettings : Record {
 
   @Field
   val blockAds: Boolean = true
+
+  @Field
+  val discordPresence: Boolean = false
 }
 
 // Ad blocking is opt-out (see states/settings.ts). The WebView client reads this

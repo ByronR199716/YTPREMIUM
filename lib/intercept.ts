@@ -22,10 +22,9 @@ const blocksAds = (options: TransformOptions) => options.blockAds !== false
 
 export function transformGetWatchResponse(text: string, options: TransformOptions = {}) {
   const data = JSON.parse(text)
-  if (blocksAds(options)) {
-    stripAdKeys(data[0].playerResponse)
+  for (const entry of data) {
+    if (entry.playerResponse) filterPlayerResponse(entry.playerResponse, options)
   }
-  applyPlayerResponseOriginalTitle(data[0].playerResponse, options)
   rewriteOriginalTitles(data, options)
   return JSON.stringify(data)
 }
@@ -35,14 +34,19 @@ function stripAdKeys(data: any) {
   return data
 }
 
-export function transformPlayerResponse(text: string, _blocklist?: BlocklistSnapshot, options: TransformOptions = {}) {
-  const data = JSON.parse(text)
+/* A player response wherever it comes from: a request the page made, or the one
+ * the watch page embeds for its first video (see content/intercept.ts). */
+export function filterPlayerResponse(data: any, options: TransformOptions = {}) {
   if (blocksAds(options)) {
     stripAdKeys(data)
   }
   applyPlayerResponseOriginalTitle(data, options)
   rewriteOriginalTitles(data, options)
-  return JSON.stringify(data)
+  return data
+}
+
+export function transformPlayerResponse(text: string, _blocklist?: BlocklistSnapshot, options: TransformOptions = {}) {
+  return JSON.stringify(filterPlayerResponse(JSON.parse(text), options))
 }
 
 export function transformSearchResponse(text: string, blocklist?: BlocklistSnapshot, options: TransformOptions = {}) {
@@ -63,7 +67,7 @@ export function transformSearchResponse(text: string, blocklist?: BlocklistSnaps
       .map((x) => transformSectionListItem(x, blocklist, hideShorts))
       .filter(Boolean) as any
   }
-  filterListResponse(data, blocklist, options)
+  filterListResponse(data, blocklist, { ...options, hideShorts })
   return JSON.stringify(data)
 }
 
@@ -91,12 +95,7 @@ export function transformReelResponse(text: string, blocklist?: BlocklistSnapsho
 }
 
 function transformSectionListItem(item: SectionListItem, blocklist: BlocklistSnapshot | undefined, hideShorts: boolean) {
-  const { videoWithContextRenderer, gridShelfViewModel } = item
-  if (
-    hideShorts &&
-    (gridShelfViewModel ||
-      videoWithContextRenderer?.navigationEndpoint.commandMetadata.webCommandMetadata.url.startsWith('/shorts'))
-  ) {
+  if (hideShorts && isShortsItem(item)) {
     return undefined
   }
   if (itemMatchesBlocklist(item, blocklist)) {
@@ -114,12 +113,37 @@ export function filterListResponse(data: any, blocklist?: BlocklistSnapshot, opt
   for (const key of Object.keys(data)) {
     const value = data[key]
     if (Array.isArray(value)) {
-      data[key] = value.filter((item) => !(dropAds && isAdItem(item)) && !itemMatchesBlocklist(item, blocklist))
+      data[key] = value.filter(
+        (item) =>
+          !(dropAds && isAdItem(item)) &&
+          !(options.hideShorts && isShortsItem(item)) &&
+          !itemMatchesBlocklist(item, blocklist),
+      )
       data[key].forEach((item: any) => filterListResponse(item, blocklist, options))
     } else if (value && typeof value === 'object') {
       filterListResponse(value, blocklist, options)
     }
   }
+}
+
+// Only inspect the card itself and known card wrappers. A recursive URL search
+// would also discard ordinary videos with a Shorts link in their menu/metadata.
+function isShortsItem(item: any): boolean {
+  if (!item || typeof item !== 'object') return false
+  const candidates = [item, item.richItemRenderer?.content, item.richSectionRenderer?.content].filter(Boolean)
+  return candidates.some((card) => {
+    if (card.reelShelfRenderer || card.reelItemRenderer || card.shortsLockupViewModel || card.shortsShelfViewModel) {
+      return true
+    }
+    if (card.richShelfRenderer?.isShorts) return true
+    if (card.gridShelfViewModel?.contents?.some((child: any) => child.shortsLockupViewModel)) return true
+    const renderer = card.videoWithContextRenderer || card.videoRenderer || card.compactVideoRenderer ||
+      card.gridVideoRenderer || card.lockupViewModel
+    const endpoint = renderer?.navigationEndpoint || renderer?.onTap?.innertubeCommand ||
+      renderer?.rendererContext?.commandContext?.onTap?.innertubeCommand
+    const url = endpoint?.commandMetadata?.webCommandMetadata?.url
+    return Boolean(endpoint?.reelWatchEndpoint || (typeof url === 'string' && /^\/shorts(?:\/|\?|$)/.test(url)))
+  })
 }
 
 // Renderers that carry an ad/promo instead of real content. Dropping the whole
@@ -172,7 +196,38 @@ function itemMatchesBlocklist(item: any, blocklist?: BlocklistSnapshot) {
     return false
   }
 
-  return getDirectRenderers(item).some((renderer) => rendererMatchesBlocklist(renderer, normalized))
+  return (
+    getDirectRenderers(item).some((renderer) => rendererMatchesBlocklist(renderer, normalized)) ||
+    getPostRenderers(item).some((renderer) => postMatchesBlocklist(renderer, normalized))
+  )
+}
+
+// Community posts (including polls) in the home feed and on channel pages.
+function getPostRenderers(item: any): any[] {
+  if (!item || typeof item !== 'object') {
+    return []
+  }
+
+  return [item, item.richItemRenderer?.content].filter(Boolean).flatMap((card) => {
+    const post = card.backstagePostThreadRenderer?.post ?? card
+    return [post.backstagePostRenderer, post.sharedPostRenderer, post.postRenderer].filter(Boolean)
+  })
+}
+
+// Only the author is checked: channels mentioned in the post text or poll
+// choices do not make it theirs. A repost is blocked by either channel.
+// Keywords match titles, which posts do not have.
+function postMatchesBlocklist(renderer: any, blocklist: BlocklistSnapshot): boolean {
+  const author = renderer.authorText ?? renderer.displayName
+  const endpoint = renderer.authorEndpoint ?? renderer.endpoint
+  const { ids, urls, names } = findBrowseEndpoints({ author, endpoint })
+  const channelTexts = [textFromNode(author), ...names, ...urls, ...ids]
+  const original = renderer.originalPost?.backstagePostRenderer
+
+  return (
+    blocklistChannelsMatch(channelTexts, blocklist.channels) ||
+    Boolean(original && postMatchesBlocklist(original, blocklist))
+  )
 }
 
 function getDirectRenderers(item: any): any[] {

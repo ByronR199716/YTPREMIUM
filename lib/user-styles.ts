@@ -8,6 +8,7 @@ export const builtinUserStyleIds = [
   'hide-home-feed',
   'hide-related-videos',
   'hide-end-screens',
+  'hide-comments',
 ] as const
 
 export type BuiltinUserStyleId = (typeof builtinUserStyleIds)[number]
@@ -65,10 +66,12 @@ export const builtinUserStyleDefinitions: BuiltinUserStyleDefinition[] = [
   {
     id: 'hide-mix-playlist',
     labelKey: 'settings.userStyles.builtin.hideMixPlaylist.label',
+    // Every playlist thumbnail has a collections stack now, so match the mix
+    // link instead, or a channel's Playlists tab ends up empty.
     css: css`
-      ytm-compact-radio-renderer:has(yt-collections-stack),
-      ytm-compact-playlist-renderer:has(yt-collections-stack),
-      ytm-rich-item-renderer:has(yt-collections-stack) {
+      ytm-compact-radio-renderer,
+      ytm-compact-playlist-renderer:has(a[href*='start_radio=1']),
+      ytm-rich-item-renderer:has(a[href*='start_radio=1']) {
         display: none !important;
       }
     `,
@@ -103,9 +106,20 @@ export const builtinUserStyleDefinitions: BuiltinUserStyleDefinition[] = [
     id: 'hide-ask-button',
     labelKey: 'settings.userStyles.builtin.hideAskButton.label',
     css: css`
-      .you-chat-entrypoint-button,
+      .you-chat-entrypoint-button:not(.ytCompactifyVideoActionBarViewModelActionButton),
       yt-button-view-model:has(> .you-chat-entrypoint-button) {
         display: none !important;
+      }
+
+      /*
+       * The compact watch action bar keeps all its buttons at opacity 0 until
+       * every one of them measures wider than 0, so display:none here would hide
+       * like, dislike and share too. Take it out of the row but keep its size.
+       */
+      .ytCompactifyVideoActionBarViewModelActionButton.you-chat-entrypoint-button {
+        position: absolute !important;
+        visibility: hidden !important;
+        pointer-events: none !important;
       }
     `,
   },
@@ -146,6 +160,20 @@ export const builtinUserStyleDefinitions: BuiltinUserStyleDefinition[] = [
       }
     `,
   },
+  {
+    id: 'hide-comments',
+    labelKey: 'settings.userStyles.builtin.hideComments.label',
+    css: css`
+      yt-video-metadata-carousel-view-model,
+      ytd-comments#comments,
+      ytm-comments-entry-point-header-renderer,
+      ytm-comment-section-renderer,
+      #comment-teaser,
+      ytm-engagement-panel-section-list-renderer[target-id="engagement-panel-comments-section"] {
+        display: none !important;
+      }
+    `,
+  },
 ]
 
 export const builtinUserStyleDefinitionById = builtinUserStyleDefinitions.reduce(
@@ -164,6 +192,7 @@ export const createDefaultBuiltinUserStyles = (): Record<BuiltinUserStyleId, Bui
   'hide-home-feed': { enabled: false },
   'hide-related-videos': { enabled: false },
   'hide-end-screens': { enabled: false },
+  'hide-comments': { enabled: false },
 })
 
 export const createDefaultUserStylesSnapshot = (): UserStylesSnapshot => ({
@@ -239,7 +268,7 @@ export const buildUserScriptSources = (snapshot?: UserStylesSnapshot) =>
     try {
 ${script.js}
     } catch (e) {
-      console.error(${JSON.stringify('[NouTube user script] ' + script.name)}, e)
+      console.error(${JSON.stringify('[YTPremium user script] ' + script.name)}, e)
     }
   };
   if (${script.runAt === 'document-start' ? 'false' : 'true'} && document.readyState === 'loading') {
@@ -251,7 +280,7 @@ ${script.js}
   )
 
 export const buildUserScriptExecutionSource = (script: Pick<CustomUserScript, 'name' | 'js'>) => {
-  return `(() => { try {\n${script.js}\n} catch (e) { console.error(${JSON.stringify('[NouTube user script run] ' + script.name)}, e) } })();`
+  return `(() => { try {\n${script.js}\n} catch (e) { console.error(${JSON.stringify('[YTPremium user script run] ' + script.name)}, e) } })();`
 }
 
 const normalizeCustomUserStyle = (

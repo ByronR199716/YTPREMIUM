@@ -1,7 +1,7 @@
 import 'ts-node/register'
 
 import { ExpoConfig } from 'expo/config'
-import { version, versionCode, buildNumber } from './package.json'
+import { version, versionCode, buildNumber, iosVersion } from './package.json'
 
 const intentFilters = [
   {
@@ -23,15 +23,20 @@ module.exports = ({ config }: { config: ExpoConfig }) => {
     icon: './assets/images/icon.png',
     scheme: 'ytpremium',
     userInterfaceStyle: 'automatic',
-    newArchEnabled: true,
     ios: {
       supportsTablet: true,
       bundleIdentifier: 'ec.ytpremium.app',
+      // Pinned so new builds stay on the same TestFlight version; review may still be required.
+      version: iosVersion,
       buildNumber,
       infoPlist: {
         // The player keeps going with the screen off and on the lock screen.
         UIBackgroundModes: ['audio'],
         NSMicrophoneUsageDescription: 'Voice search on YouTube uses the microphone.',
+        // The webview's long-press "Save to Photos" on an image; without this key iOS kills the app.
+        NSPhotoLibraryAddUsageDescription: 'Images you choose to save from YouTube are added to your photo library.',
+        // Only standard HTTPS, so builds skip the export compliance prompt.
+        ITSAppUsesNonExemptEncryption: false,
       },
     },
     android: {
@@ -43,6 +48,8 @@ module.exports = ({ config }: { config: ExpoConfig }) => {
         backgroundColor: '#d91e2e',
       },
       predictiveBackGestureEnabled: false,
+      // YTPremium: sin copia de seguridad automática; al reinstalar no vuelven datos viejos.
+      allowBackup: false,
       package: 'ec.ytpremium.app',
       intentFilters,
     },
@@ -77,7 +84,34 @@ module.exports = ({ config }: { config: ExpoConfig }) => {
       [
         'expo-localization',
         {
-          supportedLocales: ['en', 'de', 'es', 'fr', 'id', 'ja', 'pl', 'pt', 'pt-BR', 'ru', 'tr', 'uk', 'vi', 'zh-Hans', 'zh-Hant'],
+          supportedLocales: [
+            'en',
+            'ar',
+            'de',
+            'el',
+            'es',
+            'et',
+            'fr',
+            'gl',
+            'hu',
+            'id',
+            'it',
+            'ja',
+            'ko',
+            'lv',
+            'nl',
+            'pl',
+            'pt',
+            'pt-BR',
+            'ru',
+            'sv',
+            'th',
+            'tr',
+            'uk',
+            'vi',
+            'zh-Hans',
+            'zh-Hant',
+          ],
         },
       ],
       [

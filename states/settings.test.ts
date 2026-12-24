@@ -4,6 +4,43 @@ import { applyYtpToolbarDefaults, getSettingsSnapshot, normalizeSettings, type S
 const normalizePartialSettings = () => normalizeSettings<Partial<SettingsSnapshot>>({})
 
 describe('settings', () => {
+  it('defaults landscape forcing off and accepts only boolean preferences', () => {
+    expect(getSettingsSnapshot({}).forceLandscape).toBe(false)
+    expect(normalizePartialSettings()?.forceLandscape).toBe(false)
+    for (const forceLandscape of [true, false]) {
+      expect(getSettingsSnapshot({ forceLandscape }).forceLandscape).toBe(forceLandscape)
+      expect(normalizeSettings({ forceLandscape }).forceLandscape).toBe(forceLandscape)
+    }
+    for (const forceLandscape of ['true', 'false', 1, null]) {
+      const data = { forceLandscape } as unknown as Partial<SettingsSnapshot>
+      expect(getSettingsSnapshot(data).forceLandscape).toBe(false)
+      expect(normalizeSettings(data)?.forceLandscape).toBe(false)
+    }
+  })
+
+  it('keeps proxy credentials out of backup and sync snapshots', () => {
+    const snapshot = getSettingsSnapshot({ proxyUsername: 'device user', proxyPassword: 'device password' })
+    expect(snapshot).not.toHaveProperty('proxyUsername')
+    expect(snapshot).not.toHaveProperty('proxyPassword')
+  })
+
+  it('defaults disable autoplay off in snapshots and persisted settings', () => {
+    expect(getSettingsSnapshot({}).disableAutoplay).toBe(false)
+    expect(normalizePartialSettings()?.disableAutoplay).toBe(false)
+  })
+
+  it('preserves boolean disable autoplay preferences and rejects invalid values', () => {
+    for (const disableAutoplay of [true, false]) {
+      expect(getSettingsSnapshot({ disableAutoplay }).disableAutoplay).toBe(disableAutoplay)
+      expect(normalizeSettings({ disableAutoplay }).disableAutoplay).toBe(disableAutoplay)
+    }
+    for (const disableAutoplay of ['true', 1, null]) {
+      const data = { disableAutoplay } as unknown as Partial<SettingsSnapshot>
+      expect(getSettingsSnapshot(data).disableAutoplay).toBe(false)
+      expect(normalizeSettings(data)?.disableAutoplay).toBe(false)
+    }
+  })
+
   it('defaults original video title setting off in snapshots', () => {
     expect(getSettingsSnapshot({}).showOriginalVideoTitle).toBe(false)
   })
@@ -95,6 +132,7 @@ describe('YTPremium mobile defaults', () => {
     expect(s.showDislikes).toBe(true)
     expect(s.sponsorBlock).toBe(true)
     expect(s.blockAds).toBe(true)
+    expect(s.toolbarMenuButtons).toEqual([])
   })
 
   it('keeps a value the user already chose', () => {

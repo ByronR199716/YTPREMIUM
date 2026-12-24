@@ -1,6 +1,7 @@
 import { getEnabledUserStyleCss } from '../lib/user-styles'
 import { getCaptionCss } from './captions'
 import { noutubeSettingsEvent, noutubeUserStylesEvent } from './noutube'
+import { whenRootReady } from './utils'
 
 const injectedStyleId = '_nou_injected_css'
 
@@ -210,6 +211,27 @@ const cssContentMobile = css`
   #_nou_lock_overlay.reveal ._nou_lock_unlock {
     opacity: 1;
     pointer-events: auto;
+  }
+`
+
+const cssAndroidDesktopWatch = css`
+  /* #444: YouTube's desktop watch column can enforce a 427px minimum on a
+   * phone, centering the oversized column and clipping its left edge. */
+  @media (max-width: 460px) {
+    ytd-watch-flexy[is-single-column] #primary.ytd-watch-flexy {
+      box-sizing: border-box;
+      min-width: 0 !important;
+      max-width: calc(100% - var(--ytd-watch-flexy-horizontal-page-margin, 16px)) !important;
+    }
+
+    ytd-watch-flexy[is-single-column] ytd-watch-metadata #description {
+      min-width: 0 !important;
+    }
+
+    ytd-app #masthead-container,
+    ytd-app #masthead {
+      max-width: 100vw !important;
+    }
   }
 `
 
@@ -673,11 +695,13 @@ export const getCoreCss = () => {
   // Electron webview and the browser extension both render the plain web
   // player, so they share the same fullscreen button and panel rules.
   const isApp = Boolean(window.NouTubeI)
+  const isAndroid = window.isAndroid && !window.NouTubeIOS
   const blockAds = window.NouTube?.getSettings?.()?.blockAds !== false
   return (
     (blockAds ? cssContentAds : '') +
     cssContent +
     (isApp ? cssContentMobile : cssContentDesktop) +
+    (isAndroid ? cssAndroidDesktopWatch : '') +
     cssFullscreenPanel
   )
 }
@@ -704,7 +728,19 @@ export function injectCSS() {
   window.addEventListener(noutubeUserStylesEvent, update)
 }
 
+let shortsStyleWanted = false
+
 export function hideShorts() {
+  shortsStyleWanted = true
+  // The app can ask before the page has a root to put the style in.
+  whenRootReady(() => {
+    if (shortsStyleWanted && !document.querySelector('style#noutube-shorts')) {
+      addShortsStyle()
+    }
+  })
+}
+
+function addShortsStyle() {
   const style = document.createElement('style')
   style.id = 'noutube-shorts'
   style.type = 'text/css'
@@ -721,9 +757,10 @@ ytm-video-with-context-renderer:has(a[href^='/shorts']) {
   display: none !important;
 }
 `
-  document.head.appendChild(style)
+  ;(document.head || document.documentElement).appendChild(style)
 }
 
 export function showShorts() {
+  shortsStyleWanted = false
   document.querySelector('style#noutube-shorts')?.remove()
 }

@@ -99,6 +99,15 @@ export function newFromScan<T extends { uri: string }>(items: OfflineVideo[], sc
   return scanned.filter((s) => !items.some((x) => sameFile(x.id, s.uri)))
 }
 
+/**
+ * Sin internet: ¿abrir "Mis descargas" sola? Siempre al abrir la app o volver a ella, salvo que
+ * haya un video abierto (puede seguir con lo ya cargado). `before` null = la app recién arranca.
+ */
+export function shouldOpenOnCheck(o: { opening: boolean; before: boolean | null; videoOpen: boolean }): boolean {
+  if (o.before === null) return true
+  return o.opening && !o.videoOpen
+}
+
 /** Errores de carga que significan "sin internet" (texto de Chromium / WebView). */
 export function isOfflineError(description?: string): boolean {
   if (!description) return false

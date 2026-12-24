@@ -2,14 +2,20 @@ import { observable } from '@legendapp/state'
 import { syncObservable } from '@legendapp/state/sync'
 import { ObservablePersistMMKV } from '@legendapp/state/persist-plugins/mmkv'
 import { isWeb } from '@/lib/utils'
-
 import { normalizeI18nLanguage, type SupportedI18nLanguage } from '@/lib/i18n'
 import type { DownloadPreset } from '@/lib/download-format'
+import {
+  defaultToolbarButtonOrder,
+  sanitizeToolbarButtonOrder,
+  sanitizeToolbarMenuButtons,
+  type MenuToolbarButtonId,
+  type ToolbarButtonId,
+} from '@/lib/toolbar-buttons'
 
 /*
  * YTPremium: valores con los que se instala la app en el celular (elegidos por el dueño, 2026-10-11).
- * Solo cuentan en una instalación nueva o si el cliente nunca tocó esa opción.
- * En la PC (isWeb) se dejan los de NouTube.
+ * Solo cuentan en una instalación nueva, tras el arranque limpio (lib/clean-start.ts) o si el
+ * cliente nunca tocó esa opción. En la PC (isWeb) se dejan los de NouTube.
  */
 const MOBILE = !isWeb
 const DEFAULT_HEADER_POSITION: 'top' | 'bottom' = MOBILE ? 'bottom' : 'top'
@@ -18,6 +24,8 @@ const DEFAULT_HEADER_POSITION: 'top' | 'bottom' = MOBILE ? 'bottom' : 'top'
 const DEFAULT_AUTO_HIDE_HEADER = false
 const DEFAULT_DOUBLE_TAP_HEADER = MOBILE
 const DEFAULT_NAV_BUTTONS = MOBILE
+// 2026-12-23 (dueño): oscuro de fábrica también en el celular.
+const DEFAULT_THEME = 'dark' as null | 'dark' | 'light'
 const DEFAULT_TOOLBAR_LIBRARY_STAR = !MOBILE
 const DEFAULT_FEEDS_ENABLED = !MOBILE
 const DEFAULT_HIDE_SHORTS = !MOBILE
@@ -38,11 +46,14 @@ export interface SettingsSnapshot {
   headerPosition: 'top' | 'bottom'
   feedsEnabled: boolean
   feedNotificationsEnabled: boolean
+  // Community posts are scraped from each channel's Posts tab, so they are opt-in.
+  feedPosts: boolean
   hideShorts: boolean
   hideShortsInNavbar: boolean
   hideMixPlaylist: boolean
   keepHistory: boolean
   replaceWatchNavigation: boolean
+  forceLandscape: boolean
   miniPlayer: boolean
   // Where the mini player was last dropped, as fractions of the room it can
   // move in, so it lands in the same spot after a rotation or resize.
@@ -52,10 +63,14 @@ export interface SettingsSnapshot {
   clickbaitThumbnail: 'default' | 'hq1' | 'hq2' | 'hq3'
   playbackRate: number
   playbackQuality: string
+  loopVideo: boolean
+  disableAutoplay: boolean
   restoreOnStart: boolean
+  openQueueOnLaunch: boolean
   pullToRefreshEnabled: boolean
   sponsorBlock: boolean
   blockAds: boolean
+  discordPresence: boolean
   showDislikes: boolean
   showOriginalVideoTitle: boolean
   useSystemCaptionStyle: boolean
@@ -69,6 +84,13 @@ export interface SettingsSnapshot {
   showSleepTimerButtonInHeader: boolean
   showLibraryButtonInHeader: boolean
   showStarButtonInHeader: boolean
+  showQueueButtonInHeader: boolean
+  showScriptsButtonInHeader: boolean
+  showLoopButtonInHeader: boolean
+  showDownloadButtonInHeader: boolean
+  // Order of the leading toolbar buttons (Android), and the ⋮ menu entries shown there.
+  toolbarButtonOrder: ToolbarButtonId[]
+  toolbarMenuButtons: MenuToolbarButtonId[]
   showMediaNotificationPrevButton: boolean
   showMediaNotificationNextButton: boolean
   showMediaNotificationRewindButton: boolean
@@ -88,6 +110,9 @@ export interface SettingsSnapshot {
 }
 
 interface Store extends SettingsSnapshot {
+  // Credentials stay on this device; snapshots used by sync/backups omit them.
+  proxyUsername: string
+  proxyPassword: string
   /** YTPremium: ya se aplicó una vez la barra de 2026-12-19 a esta instalación. */
   ytpToolbarDefaults2026: boolean
   downloadPath: string
@@ -120,6 +145,9 @@ export const normalizeSettings = <T extends Partial<SettingsSnapshot> | undefine
     return data
   }
   data.language = normalizeI18nLanguage(data.language)
+  if (typeof data.forceLandscape !== 'boolean') {
+    data.forceLandscape = false
+  }
   if (data.headerPosition !== 'top' && data.headerPosition !== 'bottom') {
     data.headerPosition = DEFAULT_HEADER_POSITION
   }
@@ -141,6 +169,9 @@ export const normalizeSettings = <T extends Partial<SettingsSnapshot> | undefine
   if (typeof data.playbackQuality !== 'string') {
     data.playbackQuality = 'auto'
   }
+  if (typeof data.disableAutoplay !== 'boolean') {
+    data.disableAutoplay = false
+  }
   if (typeof data.showPlaybackQualityControl !== 'boolean') {
     data.showPlaybackQualityControl = false
   }
@@ -153,6 +184,23 @@ export const normalizeSettings = <T extends Partial<SettingsSnapshot> | undefine
   if (typeof data.showStarButtonInHeader !== 'boolean') {
     data.showStarButtonInHeader = DEFAULT_TOOLBAR_LIBRARY_STAR
   }
+  if (typeof data.showQueueButtonInHeader !== 'boolean') {
+    data.showQueueButtonInHeader = true
+  }
+  if (typeof data.showScriptsButtonInHeader !== 'boolean') {
+    data.showScriptsButtonInHeader = true
+  }
+  if (typeof data.loopVideo !== 'boolean') {
+    data.loopVideo = false
+  }
+  if (typeof data.showLoopButtonInHeader !== 'boolean') {
+    data.showLoopButtonInHeader = false
+  }
+  if (typeof data.showDownloadButtonInHeader !== 'boolean') {
+    data.showDownloadButtonInHeader = true
+  }
+  data.toolbarButtonOrder = sanitizeToolbarButtonOrder(data.toolbarButtonOrder)
+  data.toolbarMenuButtons = sanitizeToolbarMenuButtons(data.toolbarMenuButtons)
   if (typeof data.showMediaNotificationPrevButton !== 'boolean') {
     data.showMediaNotificationPrevButton = true
   }
@@ -173,6 +221,9 @@ export const normalizeSettings = <T extends Partial<SettingsSnapshot> | undefine
   }
   if (typeof data.blockAds !== 'boolean') {
     data.blockAds = true
+  }
+  if (typeof data.discordPresence !== 'boolean') {
+    data.discordPresence = false
   }
   if (typeof data.showDislikes !== 'boolean') {
     data.showDislikes = DEFAULT_SHOW_DISLIKES
@@ -266,11 +317,13 @@ export const getSettingsSnapshot = (value: Partial<Store> | undefined = settings
       : DEFAULT_HEADER_POSITION,
   feedsEnabled: typeof value?.feedsEnabled === 'boolean' ? value.feedsEnabled : DEFAULT_FEEDS_ENABLED,
   feedNotificationsEnabled: Boolean(value?.feedNotificationsEnabled),
+  feedPosts: Boolean(value?.feedPosts),
   hideShorts: typeof value?.hideShorts === 'boolean' ? value.hideShorts : DEFAULT_HIDE_SHORTS,
   hideShortsInNavbar: Boolean(value?.hideShortsInNavbar),
   hideMixPlaylist: Boolean(value?.hideMixPlaylist),
   keepHistory: typeof value?.keepHistory === 'boolean' ? value.keepHistory : true,
   replaceWatchNavigation: Boolean(value?.replaceWatchNavigation),
+  forceLandscape: value?.forceLandscape === true,
   miniPlayer: typeof value?.miniPlayer === 'boolean' ? value.miniPlayer : DEFAULT_MINI_PLAYER,
   miniPlayerPosition: getMiniPlayerPosition(value),
   pictureInPicture: typeof value?.pictureInPicture === 'boolean' ? value.pictureInPicture : DEFAULT_PICTURE_IN_PICTURE,
@@ -280,10 +333,13 @@ export const getSettingsSnapshot = (value: Partial<Store> | undefined = settings
     : 'default',
   playbackRate: typeof value?.playbackRate === 'number' ? value.playbackRate : 1,
   playbackQuality: typeof value?.playbackQuality === 'string' ? value.playbackQuality : 'auto',
+  disableAutoplay: typeof value?.disableAutoplay === 'boolean' ? value.disableAutoplay : false,
   restoreOnStart: typeof value?.restoreOnStart === 'boolean' ? value.restoreOnStart : false,
+  openQueueOnLaunch: typeof value?.openQueueOnLaunch === 'boolean' ? value.openQueueOnLaunch : false,
   pullToRefreshEnabled: typeof value?.pullToRefreshEnabled === 'boolean' ? value.pullToRefreshEnabled : true,
   sponsorBlock: typeof value?.sponsorBlock === 'boolean' ? value.sponsorBlock : true,
   blockAds: typeof value?.blockAds === 'boolean' ? value.blockAds : true,
+  discordPresence: Boolean(value?.discordPresence),
   showDislikes: typeof value?.showDislikes === 'boolean' ? value.showDislikes : DEFAULT_SHOW_DISLIKES,
   showOriginalVideoTitle: Boolean(value?.showOriginalVideoTitle),
   useSystemCaptionStyle: Boolean(value?.useSystemCaptionStyle),
@@ -304,6 +360,15 @@ export const getSettingsSnapshot = (value: Partial<Store> | undefined = settings
       : DEFAULT_TOOLBAR_LIBRARY_STAR,
   showStarButtonInHeader:
     typeof value?.showStarButtonInHeader === 'boolean' ? value.showStarButtonInHeader : DEFAULT_TOOLBAR_LIBRARY_STAR,
+  showQueueButtonInHeader: typeof value?.showQueueButtonInHeader === 'boolean' ? value.showQueueButtonInHeader : true,
+  showScriptsButtonInHeader:
+    typeof value?.showScriptsButtonInHeader === 'boolean' ? value.showScriptsButtonInHeader : true,
+  loopVideo: Boolean(value?.loopVideo),
+  showLoopButtonInHeader: Boolean(value?.showLoopButtonInHeader),
+  showDownloadButtonInHeader:
+    typeof value?.showDownloadButtonInHeader === 'boolean' ? value.showDownloadButtonInHeader : true,
+  toolbarButtonOrder: sanitizeToolbarButtonOrder(value?.toolbarButtonOrder),
+  toolbarMenuButtons: sanitizeToolbarMenuButtons(value?.toolbarMenuButtons),
   showMediaNotificationPrevButton:
     typeof value?.showMediaNotificationPrevButton === 'boolean' ? value.showMediaNotificationPrevButton : true,
   showMediaNotificationNextButton:
@@ -318,7 +383,9 @@ export const getSettingsSnapshot = (value: Partial<Store> | undefined = settings
   desktopMode: Boolean(value?.desktopMode),
   desktopModeYT: Boolean(value?.desktopModeYT),
   defaultZoom: typeof value?.defaultZoom === 'number' ? value.defaultZoom : 100,
-  theme: value?.theme === 'dark' || value?.theme === 'light' ? value.theme : null,
+  // null = "Sistema", elegido a mano; sin valor, el de fábrica.
+  theme:
+    value?.theme === 'dark' || value?.theme === 'light' ? value.theme : value?.theme === null ? null : DEFAULT_THEME,
   dynamicColor: typeof value?.dynamicColor === 'boolean' ? value.dynamicColor : true,
   proxyEnabled: Boolean(value?.proxyEnabled),
   proxyType: value?.proxyType === 'socks' ? 'socks' : 'http',
@@ -343,11 +410,13 @@ export const settings$ = observable<Store>({
   headerPosition: DEFAULT_HEADER_POSITION,
   feedsEnabled: DEFAULT_FEEDS_ENABLED,
   feedNotificationsEnabled: false,
+  feedPosts: false,
   hideShorts: DEFAULT_HIDE_SHORTS,
   hideShortsInNavbar: false,
   hideMixPlaylist: false,
   keepHistory: true,
   replaceWatchNavigation: false,
+  forceLandscape: false,
   miniPlayer: DEFAULT_MINI_PLAYER,
   miniPlayerPosition: { x: 1, y: 1 },
   pictureInPicture: DEFAULT_PICTURE_IN_PICTURE,
@@ -355,10 +424,13 @@ export const settings$ = observable<Store>({
   clickbaitThumbnail: 'default',
   playbackRate: 1,
   playbackQuality: 'auto',
+  disableAutoplay: false,
   restoreOnStart: false,
+  openQueueOnLaunch: false,
   pullToRefreshEnabled: true,
   sponsorBlock: true,
   blockAds: true,
+  discordPresence: false,
   showDislikes: DEFAULT_SHOW_DISLIKES,
   showOriginalVideoTitle: false,
   useSystemCaptionStyle: false,
@@ -372,6 +444,13 @@ export const settings$ = observable<Store>({
   showSleepTimerButtonInHeader: false,
   showLibraryButtonInHeader: DEFAULT_TOOLBAR_LIBRARY_STAR,
   showStarButtonInHeader: DEFAULT_TOOLBAR_LIBRARY_STAR,
+  showQueueButtonInHeader: true,
+  showScriptsButtonInHeader: true,
+  loopVideo: false,
+  showLoopButtonInHeader: false,
+  showDownloadButtonInHeader: true,
+  toolbarButtonOrder: defaultToolbarButtonOrder,
+  toolbarMenuButtons: [],
   showMediaNotificationPrevButton: true,
   showMediaNotificationNextButton: true,
   showMediaNotificationRewindButton: true,
@@ -382,12 +461,14 @@ export const settings$ = observable<Store>({
   desktopMode: false,
   desktopModeYT: false,
   defaultZoom: 100,
-  theme: isWeb ? 'dark' : null,
+  theme: DEFAULT_THEME,
   dynamicColor: true,
   proxyEnabled: false,
   proxyType: 'http',
   proxyHost: '',
   proxyPort: '',
+  proxyUsername: '',
+  proxyPassword: '',
   downloadPath: '',
   downloadUseCookies: false,
   downloadPresets: [],

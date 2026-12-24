@@ -60,7 +60,9 @@ jobs:
           # de la prueba (Android solo rechaza versiones menores, no iguales).
           N=$(gh api "repos/${{ github.repository }}/actions/workflows/build.yml/runs?per_page=1" --jq '.workflow_runs[0].run_number')
           case "$N" in ''|*[!0-9]*) echo "::error::No se pudo leer la última versión oficial"; exit 1;; esac
-          jq --argjson vc "$((100 + N))" --arg v "1.0.$N-prueba.${{ github.run_number }}" \
+          # expo-localization (Expo 58) solo acepta números y puntos en versionName:
+          # la app muestra 1.0.N.M (M = número de la prueba); los archivos siguen con "-prueba.M".
+          jq --argjson vc "$((100 + N))" --arg v "1.0.$N.${{ github.run_number }}" \
             '.versionCode = $vc | .version = $v' package.json > package.tmp && mv package.tmp package.json
           echo "VERSION=1.0.$N-prueba.${{ github.run_number }}" >> "$GITHUB_ENV"
           echo "BASE=1.0.$N" >> "$GITHUB_ENV"
